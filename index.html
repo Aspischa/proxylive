@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#090b12" />
+  <title>ProxyLive — связь без границ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <a class="brand" href="#overview" aria-label="ProxyLive, главная">
+        <span class="brand-mark"><svg viewBox="0 0 32 32" fill="none"><path d="M6.5 16a9.5 9.5 0 0 1 16.2-6.72L25 11.5M25.5 16A9.5 9.5 0 0 1 9.3 22.72L7 20.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M20.5 6.5v5h5M11.5 25.5v-5h-5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+        <span>proxy<span class="brand-accent">live</span><small>TELEGRAM TUNNEL</small></span>
+      </a>
+      <div class="side-label">МЕНЮ</div>
+      <nav class="nav-list" aria-label="Главная навигация">
+        <button class="nav-item active" data-view="overview"><span class="nav-icon">◉</span>Обзор</button>
+        <button class="nav-item" data-view="servers"><span class="nav-icon">⌁</span>Серверы <span class="nav-count" id="serverCount">04</span></button>
+        <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span>Настройки</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="help-card"><div class="help-orb">?</div><strong>Нужна помощь?</strong><p>Подскажем, как настроить подключение.</p><button id="helpButton">Центр поддержки <span>↗</span></button></div>
+        <div class="profile"><div class="avatar">P</div><div><strong>Мой профиль</strong><span>Бесплатный план</span></div><button class="more-button" aria-label="Открыть профиль">···</button></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <div class="crumb"><span>ProxyLive</span><span class="crumb-slash">/</span><strong id="pageCrumb">Обзор</strong></div>
+        <div class="top-actions"><span class="demo-badge"><i></i> ДЕМО-РЕЖИМ</span><button class="icon-button" id="notifications" aria-label="Уведомления"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><i class="notification-dot"></i></button><div class="top-avatar">P</div></div>
+      </header>
+
+      <section class="view active" id="overviewView">
+        <div class="welcome-row"><div><div class="eyebrow">СРЕДА, 16 ДЕКАБРЯ</div><h1>Всё под контролем<span class="title-dot">.</span></h1><p class="lead">Безопасное и стабильное соединение с Telegram — в один тап.</p></div><button class="text-button" id="quickAdd"><span>＋</span> Добавить прокси</button></div>
+        <div class="status-banner" id="statusBanner"><div class="status-left"><div class="status-indicator" id="statusOrb"><span></span></div><div><div class="status-kicker" id="statusKicker">СОЕДИНЕНИЕ НЕ АКТИВНО</div><div class="status-title" id="statusTitle">Готовы подключиться?</div><div class="status-sub" id="statusSub">Выберите сервер и оставайтесь на связи.</div></div></div><button class="connect-button" id="connectButton"><span class="connect-symbol">⏻</span><span id="connectText">Подключить</span><span class="button-arrow">↗</span></button><div class="banner-glow"></div><div class="banner-lines"></div></div>
+        <div class="stats-grid">
+          <article class="stat-card"><div class="stat-head"><span>ЗАДЕРЖКА</span><span class="stat-icon purple">◉</span></div><div class="stat-value"><strong id="latencyValue">—</strong><span>мс</span></div><div class="stat-foot"><span class="muted">Отклик выбранного сервера</span><span class="mini-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></div></article>
+          <article class="stat-card"><div class="stat-head"><span>ТРАФИК СЕГОДНЯ</span><span class="stat-icon blue">⇅</span></div><div class="stat-value"><strong id="trafficValue">0</strong><span>МБ</span></div><div class="stat-foot"><span class="muted">Входящий + исходящий</span><span class="tiny-tag">СБРОС В 00:00</span></div></article>
+          <article class="stat-card"><div class="stat-head"><span>ВАШ СЕРВЕР</span><span class="stat-icon mint">⌖</span></div><div class="server-stat"><span class="flag" id="selectedFlag">🇫🇮</span><div><strong id="selectedLocation">Хельсинки</strong><span id="selectedDetails">Финляндия · #01</span></div><button id="chooseServer" class="card-arrow" aria-label="Выбрать сервер">↗</button></div><div class="stat-foot"><span class="muted"><i class="online-dot"></i> Все системы работают</span><span class="tiny-tag">VLESS</span></div></article>
+        </div>
+        <div class="content-grid">
+          <section class="panel server-panel"><div class="panel-heading"><div><div class="eyebrow">БЫСТРЫЙ ВЫБОР</div><h2>Локации серверов</h2></div><button class="link-button" data-goto="servers">Все серверы <span>→</span></button></div><div class="server-list" id="serverList"></div><div class="panel-note"><span class="note-icon">✦</span><span>Автовыбор подберёт сервер с лучшим откликом</span><button id="autoSelect">Автовыбор</button></div></section>
+          <section class="panel activity-panel"><div class="panel-heading"><div><div class="eyebrow">СЕГОДНЯ</div><h2>Активность</h2></div><button class="dots" aria-label="Дополнительно">···</button></div><div class="chart-summary"><div><strong id="chartTotal">0 <small>МБ</small></strong><span>использовано за день</span></div><div class="chart-legend"><i></i>Трафик</div></div><div class="chart-wrap"><div class="chart-y"><span>10 МБ</span><span>5 МБ</span><span>0 МБ</span></div><svg class="chart" viewBox="0 0 500 150" preserveAspectRatio="none" aria-label="График трафика"><defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#8672ff" stop-opacity=".25"/><stop offset="1" stop-color="#8672ff" stop-opacity="0"/></linearGradient></defs><path class="chart-fill" d="M0 127 C28 124 32 110 57 115 S91 121 113 92 S147 105 171 83 S205 91 228 66 S261 88 284 72 S317 79 341 48 S375 64 398 42 S432 50 454 25 S482 29 500 14 L500 150 L0 150Z"/><path class="chart-line" d="M0 127 C28 124 32 110 57 115 S91 121 113 92 S147 105 171 83 S205 91 228 66 S261 88 284 72 S317 79 341 48 S375 64 398 42 S432 50 454 25 S482 29 500 14"/></svg></div><div class="chart-x"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>СЕЙЧАС</span></div><div class="activity-footer"><span><i class="legend-dot in"></i>Входящий <b>0 МБ</b></span><span><i class="legend-dot out"></i>Исходящий <b>0 МБ</b></span></div></section>
+        </div>
+        <div class="disclaimer"><span>ⓘ</span>Демо-интерфейс: подключение и статистика показаны для демонстрации. Для реальной работы нужны действующий Telegram MTProto-прокси и интеграция.</div>
+      </section>
+
+      <section class="view" id="serversView"><div class="welcome-row"><div><div class="eyebrow">УПРАВЛЕНИЕ ПОДКЛЮЧЕНИЯМИ</div><h1>Ваши серверы<span class="title-dot">.</span></h1><p class="lead">Выберите подходящую локацию или добавьте свой прокси.</p></div><button class="text-button" id="addServer"><span>＋</span> Добавить прокси</button></div><div class="server-view-toolbar"><span id="serverViewCount">4 доступные локации</span><button id="sortServers">Сначала быстрые <span>⌄</span></button></div><div class="server-cards" id="serverCards"></div><div class="disclaimer"><span>ⓘ</span>Локации демонстрационные. Для подключения добавьте действующие параметры MTProto-прокси.</div></section>
+
+      <section class="view" id="settingsView"><div class="welcome-row"><div><div class="eyebrow">ПЕРСОНАЛИЗАЦИЯ</div><h1>Настройки<span class="title-dot">.</span></h1><p class="lead">Настройте поведение приложения под себя.</p></div></div><div class="settings-panel panel"><div class="setting-row"><div class="setting-symbol">⌁</div><div class="setting-copy"><strong>Автоподключение</strong><span>Подключаться к последнему серверу при запуске</span></div><button class="toggle" aria-label="Автоподключение" aria-pressed="false"><span></span></button></div><div class="setting-row"><div class="setting-symbol">⌖</div><div class="setting-copy"><strong>Автовыбор сервера</strong><span>Использовать локацию с минимальной задержкой</span></div><button class="toggle on" aria-label="Автовыбор сервера" aria-pressed="true"><span></span></button></div><div class="setting-row"><div class="setting-symbol">◷</div><div class="setting-copy"><strong>Уведомления о статусе</strong><span>Показывать уведомления при изменении соединения</span></div><button class="toggle on" aria-label="Уведомления о статусе" aria-pressed="true"><span></span></button></div><div class="setting-row"><div class="setting-symbol">◉</div><div class="setting-copy"><strong>Протокол</strong><span>Для Telegram используйте MTProto-прокси</span></div><span class="protocol-tag">MTProto</span></div><div class="settings-foot">ProxyLive <span>·</span> Версия концепта 0.1.0</div></div><div class="disclaimer"><span>ⓘ</span>Этот интерфейс — концепт. Он пока не устанавливает системный или Telegram-прокси.</div></section>
+      <footer>© 2026 ProxyLive <span>Создано для комфортной связи</span><span class="footer-status"><i></i> Сервис доступен</span></footer>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="Закрыть">×</button><div class="modal-icon">⌁</div><div class="eyebrow">ВАШЕ ПОДКЛЮЧЕНИЕ</div><h2 id="modalTitle">Добавить прокси</h2><p class="modal-description">Вставьте ссылку Telegram-прокси или заполните параметры вручную.</p><form id="proxyForm"><label class="field-label" for="proxyLink">Ссылка прокси</label><div class="input-with-icon"><span>↗</span><input id="proxyLink" placeholder="tg://proxy?server=…" autocomplete="off" /></div><div class="field-divider"><span>или укажите вручную</span></div><div class="form-grid"><label><span class="field-label">Имя сервера</span><input id="proxyName" placeholder="Мой прокси" /></label><label><span class="field-label">Локация</span><input id="proxyLocation" placeholder="Например, Стокгольм" /></label><label><span class="field-label">Адрес сервера</span><input id="proxyHost" placeholder="proxy.example.com" /></label><label><span class="field-label">Порт</span><input id="proxyPort" placeholder="443" inputmode="numeric" /></label></div><label class="field-label" for="proxySecret">Secret</label><input id="proxySecret" placeholder="Введите секрет MTProto" autocomplete="off" /><p class="form-error" id="formError"></p><button class="submit-button" type="submit">Сохранить прокси <span>→</span></button></form><div class="privacy-note">🔒 Параметры остаются в этом браузере</div></section></div>
+  <div class="toast" id="toast"><span>✓</span><span id="toastText">Готово</span></div>
+  <script src="app.js"></script>
+</body>
+</html>

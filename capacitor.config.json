@@ -1,0 +1,8 @@
+{
+  "appId": "com.proxylive.app",
+  "appName": "ProxyLive",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}

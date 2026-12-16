@@ -1,0 +1,195 @@
+const baseServers = [
+  { id: 'hel', name: 'Хельсинки', country: 'Финляндия', flag: '🇫🇮', ping: 24, city: 'Helsinki', tag: 'Популярный' },
+  { id: 'sto', name: 'Стокгольм', country: 'Швеция', flag: '🇸🇪', ping: 38, city: 'Stockholm' },
+  { id: 'fra', name: 'Франкфурт', country: 'Германия', flag: '🇩🇪', ping: 52, city: 'Frankfurt' },
+  { id: 'ams', name: 'Амстердам', country: 'Нидерланды', flag: '🇳🇱', ping: 67, city: 'Amsterdam' }
+];
+const stored = (() => { try { return JSON.parse(localStorage.getItem('proxylive-servers') || '[]'); } catch { return []; } })();
+let servers = [...baseServers, ...stored];
+let selectedId = localStorage.getItem('proxylive-selected') || 'hel';
+if (!servers.some(server => server.id === selectedId)) selectedId = 'hel';
+let isConnected = false;
+let isConnecting = false;
+let sortFast = true;
+let traffic = 0;
+let toastTimer;
+const $ = selector => document.querySelector(selector);
+const selected = () => servers.find(server => server.id === selectedId) || servers[0];
+
+function renderServers() {
+  const serverList = $('#serverList');
+  const serverCards = $('#serverCards');
+  const sorted = [...servers].sort((a, b) => sortFast ? a.ping - b.ping : a.name.localeCompare(b.name, 'ru'));
+  if (serverList) serverList.innerHTML = sorted.slice(0, 4).map(server => `
+    <div class="server-row ${server.id === selectedId ? 'selected' : ''}" data-server="${escapeAttr(server.id)}" role="button" tabindex="0" aria-label="Выбрать сервер ${escapeHtml(server.name)}">
+      <span class="server-flag">${server.flag || '🌐'}</span><div class="server-details"><div class="server-name">${escapeHtml(server.name)}</div><div class="server-subtitle">${escapeHtml(server.country || 'Пользовательский сервер')}${server.tag ? ` · ${server.tag}` : ''}</div></div>
+      <span class="server-ping"><span class="ping-bars"><i></i><i></i><i></i><i></i></span>${Number.isFinite(server.ping) ? `${server.ping} мс` : '—'}</span>${server.id === selectedId ? '<span class="selected-tag">ВЫБРАН</span>' : ''}
+    </div>`).join('');
+  if (serverCards) serverCards.innerHTML = sorted.map(server => `
+    <article class="server-card ${server.id === selectedId ? 'selected' : ''}" data-server="${escapeAttr(server.id)}">
+      <div class="server-card-top"><span class="server-flag">${server.flag || '🌐'}</span><div><div class="server-card-name">${escapeHtml(server.name)}</div><div class="server-card-country">${escapeHtml(server.country || 'Пользовательский сервер')}</div></div><span class="server-card-ping">◉ &nbsp;${Number.isFinite(server.ping) ? `${server.ping} мс` : '—'}</span></div>
+      <div class="server-card-bottom"><span><i class="online-dot"></i> ${server.custom ? 'Добавлен вами' : 'Демо-локация'}</span><button class="card-select" data-select="${escapeAttr(server.id)}">${server.id === selectedId ? 'Выбран ✓' : 'Выбрать'}</button></div>
+    </article>`).join('');
+  const count = String(servers.length).padStart(2, '0');
+  $('#serverCount').textContent = count;
+  $('#serverViewCount').textContent = `${servers.length} ${plural(servers.length, 'доступная локация', 'доступные локации', 'доступных локаций')}`;
+  const current = selected();
+  $('#selectedFlag').textContent = current.flag || '🌐';
+  $('#selectedLocation').textContent = current.name;
+  $('#selectedDetails').textContent = `${current.country || 'Пользовательский сервер'} · #${String(servers.indexOf(current) + 1).padStart(2, '0')}`;
+  $('#latencyValue').textContent = Number.isFinite(current.ping) ? current.ping : '—';
+  if (!isConnected && !isConnecting) {
+    $('#connectText').textContent = current.custom ? 'В Telegram' : 'Подключить';
+    $('#statusSub').textContent = current.custom ? 'Передайте параметры этого прокси в Telegram одним нажатием.' : 'Выберите сервер и оставайтесь на связи.';
+  }
+  document.querySelectorAll('[data-server]').forEach(el => {
+    const choose = () => selectServer(el.dataset.server);
+    el.addEventListener('click', event => { if (!event.target.closest('[data-select]')) choose(); });
+    el.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); } });
+  });
+  document.querySelectorAll('[data-select]').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); selectServer(button.dataset.select); showView('overview'); }));
+}
+function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])); }
+function escapeAttr(value) { return escapeHtml(value).replace(/`/g, '&#96;'); }
+function plural(n, one, few, many) { const x = n % 100; if (x >= 11 && x <= 14) return many; switch (n % 10) { case 1: return one; case 2: case 3: case 4: return few; default: return many; } }
+function selectServer(id) {
+  if (!servers.some(server => server.id === id)) return;
+  selectedId = id;
+  localStorage.setItem('proxylive-selected', id);
+  if (isConnected) disconnect();
+  renderServers();
+  showToast(`Выбран сервер: ${selected().name}`);
+}
+function showView(name) {
+  document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === `${name}View`));
+  document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
+  const labels = { overview: 'Обзор', servers: 'Серверы', settings: 'Настройки' };
+  $('#pageCrumb').textContent = labels[name] || 'Обзор';
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function setConnectionState(state) {
+  isConnected = state === 'connected';
+  isConnecting = state === 'connecting';
+  const orb = $('#statusOrb');
+  const button = $('#connectButton');
+  orb.classList.toggle('connected', isConnected);
+  orb.classList.toggle('connecting', isConnecting);
+  button.classList.toggle('is-connected', isConnected);
+  if (isConnecting) {
+    $('#statusKicker').textContent = 'УСТАНАВЛИВАЕМ СОЕДИНЕНИЕ';
+    $('#statusTitle').textContent = 'Подключаемся…';
+    $('#statusSub').textContent = `Проверяем маршрут через ${selected().name}.`;
+    $('#connectText').textContent = 'Подключение';
+    button.disabled = true;
+  } else if (isConnected) {
+    $('#statusKicker').textContent = 'СОЕДИНЕНИЕ АКТИВНО · ДЕМО';
+    $('#statusTitle').textContent = 'Вы на связи';
+    $('#statusSub').textContent = `Демонстрационная сессия через ${selected().name}.`;
+    $('#connectText').textContent = 'Отключить';
+    button.disabled = false;
+  } else {
+    $('#statusKicker').textContent = 'СОЕДИНЕНИЕ НЕ АКТИВНО';
+    $('#statusTitle').textContent = 'Готовы подключиться?';
+    $('#statusSub').textContent = 'Выберите сервер и оставайтесь на связи.';
+    $('#connectText').textContent = selected().custom ? 'В Telegram' : 'Подключить';
+    button.disabled = false;
+  }
+}
+function connect() {
+  setConnectionState('connecting');
+  window.setTimeout(() => {
+    if (!isConnecting) return;
+    setConnectionState('connected');
+    showToast('Демо-соединение активно');
+    const started = Date.now();
+    const interval = window.setInterval(() => {
+      if (!isConnected) { window.clearInterval(interval); return; }
+      traffic = Math.min(99, Math.floor((Date.now() - started) / 30000));
+      $('#trafficValue').textContent = String(traffic);
+      $('#chartTotal').innerHTML = `${traffic} <small>МБ</small>`;
+    }, 3000);
+  }, 1150);
+}
+function disconnect() { setConnectionState('disconnected'); }
+function showToast(text) { $('#toastText').textContent = text; const toast = $('#toast'); toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2500); }
+function openModal() { $('#modalBackdrop').classList.add('open'); $('#modalBackdrop').setAttribute('aria-hidden', 'false'); setTimeout(() => $('#proxyLink').focus(), 80); }
+function closeModal() { $('#modalBackdrop').classList.remove('open'); $('#modalBackdrop').setAttribute('aria-hidden', 'true'); $('#formError').textContent = ''; }
+function parseProxyLink(raw) {
+  const value = raw.trim();
+  if (!value) return null;
+  try {
+    const url = new URL(value.replace(/^tg:/, 'https:'));
+    const params = url.searchParams;
+    if (!params.has('server') && !params.has('host')) return null;
+    return { host: params.get('server') || params.get('host') || '', port: params.get('port') || '', secret: params.get('secret') || '', name: params.get('name') || '' };
+  } catch { return null; }
+}
+
+renderServers();
+$('#connectButton').addEventListener('click', () => {
+  if (isConnected) return disconnect();
+  const server = selected();
+  if (server.custom) {
+    const params = new URLSearchParams({ server: server.host, port: server.port, secret: server.secret });
+    const telegramUrl = `https://t.me/proxy?${params.toString()}`;
+    const nativeTelegramUrl = `tg://proxy?${params.toString()}`;
+    if (window.Telegram?.WebApp?.openTelegramLink) window.Telegram.WebApp.openTelegramLink(telegramUrl);
+    else if (window.Capacitor?.isNativePlatform?.()) window.location.href = nativeTelegramUrl;
+    else window.open(telegramUrl, '_blank', 'noopener,noreferrer');
+    showToast('Открываем ссылку прокси в Telegram');
+    return;
+  }
+  connect();
+});
+document.querySelectorAll('.nav-item').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
+document.querySelectorAll('[data-goto]').forEach(button => button.addEventListener('click', () => showView(button.dataset.goto)));
+$('#chooseServer').addEventListener('click', () => showView('servers'));
+$('#autoSelect').addEventListener('click', () => { const fastest = [...servers].sort((a, b) => a.ping - b.ping)[0]; selectServer(fastest.id); });
+$('#sortServers').addEventListener('click', event => { sortFast = !sortFast; event.currentTarget.innerHTML = sortFast ? 'Сначала быстрые <span>⌄</span>' : 'По названию <span>⌄</span>'; renderServers(); });
+$('#quickAdd').addEventListener('click', openModal);
+$('#addServer').addEventListener('click', openModal);
+$('#modalClose').addEventListener('click', closeModal);
+$('#modalBackdrop').addEventListener('click', event => { if (event.target === $('#modalBackdrop')) closeModal(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeModal(); });
+$('#proxyLink').addEventListener('input', event => {
+  const parsed = parseProxyLink(event.target.value);
+  if (parsed) {
+    $('#proxyHost').value = parsed.host;
+    $('#proxyPort').value = parsed.port;
+    $('#proxySecret').value = parsed.secret;
+    if (parsed.name) $('#proxyName').value = parsed.name;
+    $('#formError').textContent = '';
+  }
+});
+$('#proxyForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const host = $('#proxyHost').value.trim();
+  const port = $('#proxyPort').value.trim();
+  const secret = $('#proxySecret').value.trim();
+  const name = $('#proxyName').value.trim() || host;
+  const location = $('#proxyLocation').value.trim() || 'Пользовательский сервер';
+  const error = $('#formError');
+  if (!host || !port || !secret) { error.textContent = 'Укажите адрес, порт и секрет MTProto-прокси.'; return; }
+  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) { error.textContent = 'Порт должен быть числом от 1 до 65535.'; return; }
+  if (secret.length < 8) { error.textContent = 'Проверьте секрет прокси — он выглядит слишком коротким.'; return; }
+  const custom = { id: `custom-${Date.now()}`, name, country: location, flag: '🌐', ping: null, host, port, secret, custom: true };
+  servers.push(custom);
+  try { localStorage.setItem('proxylive-servers', JSON.stringify(servers.filter(server => server.custom))); }
+  catch { error.textContent = 'Не удалось сохранить в браузере. Возможно, хранилище заполнено.'; servers.pop(); return; }
+  selectedId = custom.id;
+  localStorage.setItem('proxylive-selected', selectedId);
+  renderServers();
+  closeModal();
+  $('#proxyForm').reset();
+  showView('overview');
+  showToast('Прокси добавлен в демо-интерфейс');
+});
+document.querySelectorAll('.toggle').forEach(toggle => toggle.addEventListener('click', () => {
+  const isOn = toggle.classList.toggle('on');
+  toggle.setAttribute('aria-pressed', String(isOn));
+  showToast(isOn ? 'Настройка включена' : 'Настройка отключена');
+}));
+$('#helpButton').addEventListener('click', () => showToast('Центр поддержки скоро появится'));
+$('#notifications').addEventListener('click', () => showToast('Уведомлений пока нет'));
+document.querySelector('.more-button').addEventListener('click', () => showToast('Профиль: бесплатный план'));
+document.querySelector('.dots').addEventListener('click', () => showToast('Статистика сбрасывается ежедневно'));
