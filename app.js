@@ -61,7 +61,11 @@ function selectServer(id) {
   showToast(`Выбран сервер: ${selected().name}`);
 }
 function showView(name) {
-  document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === `${name}View`));
+  document.querySelectorAll('.view').forEach(view => {
+    const active = view.id === `${name}View`;
+    view.classList.toggle('active', active);
+    view.style.display = active ? 'block' : 'none';
+  });
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
   const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
