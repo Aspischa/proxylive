@@ -19,14 +19,14 @@ const selected = () => servers.find(server => server.id === selectedId) || serve
 function renderServers() {
   const serverList = $('#serverList');
   const serverCards = $('#serverCards');
-  const sorted = [...servers].sort((a, b) => sortFast ? a.ping - b.ping : a.name.localeCompare(b.name, 'ru'));
+  const sorted = [...servers].sort((a, b) => sortFast ? (a.ping ?? Infinity) - (b.ping ?? Infinity) : a.name.localeCompare(b.name, 'ru'));
   if (serverList) serverList.innerHTML = sorted.slice(0, 4).map(server => `
     <div class="server-row ${server.id === selectedId ? 'selected' : ''}" data-server="${escapeAttr(server.id)}" role="button" tabindex="0" aria-label="Выбрать сервер ${escapeHtml(server.name)}">
       <span class="server-flag">${server.flag || '🌐'}</span><div class="server-details"><div class="server-name">${escapeHtml(server.name)}</div><div class="server-subtitle">${escapeHtml(server.country || 'Пользовательский сервер')}${server.tag ? ` · ${server.tag}` : ''}</div></div>
       <span class="server-ping"><span class="ping-bars"><i></i><i></i><i></i><i></i></span>${Number.isFinite(server.ping) ? `${server.ping} мс` : '—'}</span>${server.id === selectedId ? '<span class="selected-tag">ВЫБРАН</span>' : ''}
     </div>`).join('');
   if (serverCards) serverCards.innerHTML = sorted.map(server => `
-    <article class="server-card ${server.id === selectedId ? 'selected' : ''}" data-server="${escapeAttr(server.id)}">
+    <article class="server-card ${server.id === selectedId ? 'selected' : ''} ${server.generated ? 'custom-profile' : ''}" data-server="${escapeAttr(server.id)}">
       <div class="server-card-top"><span class="server-flag">${server.flag || '🌐'}</span><div><div class="server-card-name">${escapeHtml(server.name)}</div><div class="server-card-country">${escapeHtml(server.country || 'Пользовательский сервер')}</div></div><span class="server-card-ping">◉ &nbsp;${Number.isFinite(server.ping) ? `${server.ping} мс` : '—'}</span></div>
       <div class="server-card-bottom"><span><i class="online-dot"></i> ${server.custom ? 'Добавлен вами' : 'Демо-локация'}</span><button class="card-select" data-select="${escapeAttr(server.id)}">${server.id === selectedId ? 'Выбран ✓' : 'Выбрать'}</button></div>
     </article>`).join('');
@@ -63,7 +63,7 @@ function selectServer(id) {
 function showView(name) {
   document.querySelectorAll('.view').forEach(view => view.classList.toggle('active', view.id === `${name}View`));
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  const labels = { overview: 'Обзор', servers: 'Серверы', settings: 'Настройки' };
+  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -193,3 +193,152 @@ $('#helpButton').addEventListener('click', () => showToast('Центр подд�
 $('#notifications').addEventListener('click', () => showToast('Уведомлений пока нет'));
 document.querySelector('.more-button').addEventListener('click', () => showToast('Профиль: бесплатный план'));
 document.querySelector('.dots').addEventListener('click', () => showToast('Статистика сбрасывается ежедневно'));
+
+// Appearance is stored independently from proxy/server configuration.
+function setTheme(theme) {
+  const allowed = ['violet', 'ocean', 'rose', 'forest'];
+  if (!allowed.includes(theme)) theme = 'violet';
+  document.documentElement.dataset.theme = theme;
+  localStorage.setItem('live-tg-proxy-theme', theme);
+  document.querySelectorAll('[data-theme-option]').forEach(button => button.classList.toggle('selected', button.dataset.themeOption === theme));
+}
+function setWallpaper(dataUrl) {
+  if (dataUrl) {
+    document.body.classList.add('has-wallpaper');
+    document.body.style.setProperty('--wallpaper-image', `url("${dataUrl}")`);
+    $('#wallpaperPreview').style.backgroundImage = `linear-gradient(#080a10aa,#080a10aa),url("${dataUrl}")`;
+    $('#wallpaperPreview').classList.add('has-preview');
+    $('#wallpaperPreview').innerHTML = '<span>Ваши обои применены</span>';
+    $('#wallpaperStatus').textContent = 'Обои включены';
+    $('#removeWallpaper').disabled = false;
+  } else {
+    document.body.classList.remove('has-wallpaper');
+    document.body.style.removeProperty('--wallpaper-image');
+    $('#wallpaperPreview').style.backgroundImage = '';
+    $('#wallpaperPreview').classList.remove('has-preview');
+    $('#wallpaperPreview').innerHTML = '<span>Предпросмотр появится здесь</span>';
+    $('#wallpaperStatus').textContent = 'Не выбраны';
+    $('#removeWallpaper').disabled = true;
+  }
+}
+setTheme(localStorage.getItem('live-tg-proxy-theme') || 'violet');
+try { setWallpaper(localStorage.getItem('live-tg-wallpaper')); } catch { setWallpaper(null); }
+document.querySelectorAll('[data-theme-option]').forEach(button => button.addEventListener('click', () => {
+  setTheme(button.dataset.themeOption);
+  showToast(`Стиль «${button.querySelector('strong').textContent}» применён`);
+}));
+$('#wallpaperInput').addEventListener('change', event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (!file.type.startsWith('image/')) { showToast('Выберите файл изображения'); event.target.value = ''; return; }
+  if (file.size > 10 * 1024 * 1024) { showToast('Файл слишком большой — максимум 10 МБ'); event.target.value = ''; return; }
+  const image = new Image();
+  const objectUrl = URL.createObjectURL(file);
+  image.onload = () => {
+    const scale = Math.min(1, 1440 / Math.max(image.width, image.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.width * scale));
+    canvas.height = Math.max(1, Math.round(image.height * scale));
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#10121b';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    URL.revokeObjectURL(objectUrl);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.76);
+    try {
+      localStorage.setItem('live-tg-wallpaper', dataUrl);
+      setWallpaper(dataUrl);
+      showToast('Обои сохранены на этом устройстве');
+    } catch {
+      showToast('Не удалось сохранить изображение. Попробуйте файл поменьше.');
+    }
+    event.target.value = '';
+  };
+  image.onerror = () => { URL.revokeObjectURL(objectUrl); showToast('Не удалось прочитать изображение'); event.target.value = ''; };
+  image.src = objectUrl;
+});
+$('#removeWallpaper').addEventListener('click', () => {
+  localStorage.removeItem('live-tg-wallpaper');
+  setWallpaper(null);
+  showToast('Обои убраны');
+});
+
+// A generated secret is only useful after the user deploys a matching MTProxy server.
+let generatedProfile = null;
+function randomMtprotoSecret() {
+  const bytes = new Uint8Array(16);
+  if (!window.crypto?.getRandomValues) throw new Error('Secure random generator unavailable');
+  window.crypto.getRandomValues(bytes);
+  return [...bytes].map(value => value.toString(16).padStart(2, '0')).join('');
+}
+function telegramProxyLink(host, port, secret) {
+  const params = new URLSearchParams({ server: host, port: String(port), secret });
+  return `https://t.me/proxy?${params.toString()}`;
+}
+$('#generatorForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const host = $('#generatorHost').value.trim();
+  const port = $('#generatorPort').value.trim();
+  const name = $('#generatorName').value.trim() || 'Мой прокси';
+  const error = $('#generatorError');
+  error.textContent = '';
+  if (!host || host.length > 253 || !/^[A-Za-z0-9.:[\]-]+$/.test(host)) {
+    error.textContent = 'Введите домен или IP-адрес без протокола и пути.';
+    return;
+  }
+  if (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    error.textContent = 'Порт должен быть числом от 1 до 65535.';
+    return;
+  }
+  let secret;
+  try { secret = randomMtprotoSecret(); }
+  catch { error.textContent = 'Генератор случайных ключей недоступен в этой среде.'; return; }
+  const telegramLink = telegramProxyLink(host, port, secret);
+  const dockerCommand = `docker run -d --name live-tg-proxy --restart unless-stopped -p ${port}:${port} -e SECRET=${secret} -e PORT=${port} telegrammessenger/proxy:latest`;
+  generatedProfile = { id: `generated-${Date.now()}`, name, country: 'Свой VPS', flag: '🛡️', ping: null, host, port, secret, custom: true, generated: true };
+  $('#generatedSecret').textContent = secret;
+  $('#generatedTelegramLink').value = telegramLink;
+  $('#deployCommand').value = dockerCommand;
+  $('#generatorOutput').classList.add('visible');
+  showToast('Конфигурация MTProto подготовлена');
+});
+async function copyValue(id) {
+  const element = document.getElementById(id);
+  const value = element.value ?? element.textContent;
+  try {
+    await navigator.clipboard.writeText(value);
+  } catch {
+    const helper = document.createElement('textarea');
+    helper.value = value;
+    helper.style.position = 'fixed';
+    helper.style.opacity = '0';
+    document.body.appendChild(helper);
+    helper.select();
+    const copied = document.execCommand('copy');
+    helper.remove();
+    if (!copied) { showToast('Не удалось скопировать'); return; }
+  }
+  showToast('Скопировано в буфер обмена');
+}
+document.querySelectorAll('[data-copy]').forEach(button => button.addEventListener('click', () => copyValue(button.dataset.copy)));
+$('#saveGeneratedProxy').addEventListener('click', () => {
+  if (!generatedProfile) return;
+  const duplicate = servers.find(server => server.custom && server.host === generatedProfile.host && server.port === generatedProfile.port && server.secret === generatedProfile.secret);
+  if (duplicate) { selectServer(duplicate.id); showView('servers'); return; }
+  servers.push(generatedProfile);
+  try { localStorage.setItem('proxylive-servers', JSON.stringify(servers.filter(server => server.custom))); }
+  catch { servers.pop(); showToast('Не удалось сохранить профиль — проверьте память устройства'); return; }
+  selectedId = generatedProfile.id;
+  localStorage.setItem('proxylive-selected', selectedId);
+  renderServers();
+  showView('servers');
+  showToast('Профиль сохранён в списке серверов');
+});
+$('#openGeneratedTelegram').addEventListener('click', () => {
+  if (!generatedProfile) return;
+  const link = telegramProxyLink(generatedProfile.host, generatedProfile.port, generatedProfile.secret);
+  const params = new URLSearchParams({ server: generatedProfile.host, port: generatedProfile.port, secret: generatedProfile.secret });
+  if (window.Telegram?.WebApp?.openTelegramLink) window.Telegram.WebApp.openTelegramLink(link);
+  else if (window.Capacitor?.isNativePlatform?.()) window.location.href = `tg://proxy?${params.toString()}`;
+  else window.open(link, '_blank', 'noopener,noreferrer');
+});

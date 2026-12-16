@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">ProxyLive</string>
-    <string name="title_activity_main">ProxyLive</string>
+    <string name="app_name">Live-TG-Proxy</string>
+    <string name="title_activity_main">Live-TG-Proxy</string>
     <string name="package_name">com.proxylive.app</string>
     <string name="custom_url_scheme">com.proxylive.app</string>
 </resources>
