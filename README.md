@@ -17,8 +17,10 @@ Open the local or preview URL. The Android project is in `android/`; build a deb
 - Responsive dashboard, saved proxy profiles, and Telegram handoff links.
 - Appearance settings: choose a color theme and upload/remove a custom wallpaper independently. The optimized wallpaper stays in local app storage.
 - MTProto profile generator: enter the address of your own VPS; the app creates a cryptographically random secret, Telegram link, and Docker launch command for `telegrammessenger/proxy`.
-- Generated secrets are configuration only: the app cannot provision a server or make the proxy live without a VPS, Docker, open network port, and running MTProxy service. The resulting Telegram link works only after deployment.
-- Demo locations and connect metrics are sample UI, not live proxy endpoints. Profile credentials are stored locally on the device/browser.
+- Generated MTProto secrets are configuration only: the app cannot provision a server or make a proxy live without a VPS, Docker, an open port, and a running MTProxy service.
+- Android-only WireGuard VPN routing: import a real `.conf` file for each location, choose installed apps that should use the tunnel, and leave all unselected apps on the normal connection. Android displays its standard VPN consent prompt. Only one Android VPN can run at a time.
+- WireGuard profiles are held in Android encrypted shared preferences; browser preview cannot start a VPN. Demo locations are labels only until a real profile is imported.
+- Android minimum SDK is 24 because of the WireGuard tunnel library.
 
 ## Android APK
 

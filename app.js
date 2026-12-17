@@ -67,7 +67,7 @@ function showView(name) {
     view.style.display = active ? 'block' : 'none';
   });
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', settings: 'Настройки' };
+  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', routing: 'Маршрутизация', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -346,3 +346,171 @@ $('#openGeneratedTelegram').addEventListener('click', () => {
   else if (window.Capacitor?.isNativePlatform?.()) window.location.href = `tg://proxy?${params.toString()}`;
   else window.open(link, '_blank', 'noopener,noreferrer');
 });
+
+// Android-only WireGuard integration. Profile contents never enter browser storage.
+const nativeVpn = window.Capacitor?.Plugins?.WireGuardVpn || null;
+let installedApps = [];
+let vpnProfiles = {};
+let routeVpnActive = false;
+function loadAppSelections() {
+  try { return JSON.parse(localStorage.getItem('live-tg-vpn-apps') || '{}'); } catch { return {}; }
+}
+let appSelections = loadAppSelections();
+function currentRouteServer() { return $('#routeServer')?.value || selectedId; }
+function currentRouteApps() { return appSelections[currentRouteServer()] || []; }
+function persistAppSelections() {
+  try { localStorage.setItem('live-tg-vpn-apps', JSON.stringify(appSelections)); }
+  catch { showToast('Не удалось сохранить выбор приложений'); }
+}
+function renderRouteServers() {
+  const select = $('#routeServer');
+  if (!select) return;
+  const previous = select.value || selectedId;
+  select.innerHTML = servers.map(server => `<option value="${escapeAttr(server.id)}">${escapeHtml(server.flag || '🌐')} ${escapeHtml(server.name)}${vpnProfiles[server.id] ? ' · WireGuard ✓' : ''}</option>`).join('');
+  select.value = servers.some(server => server.id === previous) ? previous : selectedId;
+  renderRouteProfileState();
+  renderInstalledApps();
+}
+function renderRouteProfileState() {
+  const id = currentRouteServer();
+  const profile = vpnProfiles[id];
+  $('#routeProfileState').textContent = profile ? `✓ ${profile.name || 'WireGuard'} сохранён в зашифрованном хранилище Android.` : 'Профиль не импортирован для выбранной локации.';
+  $('#deleteWireguardProfile').disabled = !profile || !nativeVpn;
+  $('#routeStateTitle').textContent = routeVpnActive ? 'WireGuard подключён' : 'VPN выключен';
+  $('#routeStateDescription').textContent = routeVpnActive ? `Туннель активен · выбранных приложений: ${currentRouteApps().length}` : (profile ? 'Профиль готов. Выберите приложения для маршрутизации.' : 'Сначала импортируйте WireGuard .conf для этой локации.');
+  $('#routeStateIcon').classList.toggle('active', routeVpnActive);
+  $('#routeConnectButton').textContent = routeVpnActive ? 'Отключить VPN' : 'Подключить выбранные приложения →';
+  $('#routeConnectButton').classList.toggle('disconnect', routeVpnActive);
+}
+function renderInstalledApps() {
+  const container = $('#installedApps');
+  if (!nativeVpn) {
+    container.innerHTML = '<div class="apps-empty">Выбор приложений и VPN-маршрутизация доступны в установленной Android-версии.</div>';
+    $('#appSelectionCount').textContent = 'Только в Android-приложении';
+    return;
+  }
+  if (!installedApps.length) {
+    container.innerHTML = '<div class="apps-empty">Список пуст. Нажмите «Обновить список» или убедитесь, что на устройстве есть приложения с иконкой запуска.</div>';
+    $('#appSelectionCount').textContent = 'Приложения не найдены';
+    return;
+  }
+  const selectedApps = new Set(currentRouteApps());
+  container.innerHTML = installedApps.map(app => `
+    <label class="installed-app"><input type="checkbox" data-app-package="${escapeAttr(app.packageName)}" ${selectedApps.has(app.packageName) ? 'checked' : ''}><span class="app-letter">${escapeHtml((app.label || '?').trim().slice(0,1).toUpperCase())}</span><span class="app-meta"><strong>${escapeHtml(app.label)}</strong><small>${escapeHtml(app.packageName)}</small></span><span class="app-checkmark">✓</span></label>`).join('');
+  container.querySelectorAll('[data-app-package]').forEach(input => input.addEventListener('change', () => {
+    const chosen = new Set(currentRouteApps());
+    if (input.checked) chosen.add(input.dataset.appPackage); else chosen.delete(input.dataset.appPackage);
+    appSelections[currentRouteServer()] = [...chosen];
+    persistAppSelections();
+    updateAppSelectionCount();
+    renderRouteProfileState();
+  }));
+  updateAppSelectionCount();
+}
+function updateAppSelectionCount() {
+  const count = currentRouteApps().length;
+  $('#appSelectionCount').textContent = `${count} выбрано из ${installedApps.length}`;
+  $('#selectAllApps').textContent = count === installedApps.length ? 'Снять выбор' : 'Выбрать все';
+}
+async function refreshWireGuardProfiles() {
+  if (!nativeVpn) { renderRouteServers(); return; }
+  try {
+    const result = await nativeVpn.listProfiles();
+    vpnProfiles = {};
+    for (const profile of result.profiles || []) vpnProfiles[profile.id] = profile;
+    renderRouteServers();
+    const status = await nativeVpn.status();
+    routeVpnActive = status.state === 'connected';
+    renderRouteProfileState();
+  } catch (error) {
+    renderRouteServers();
+    showToast(error?.message || 'Не удалось проверить сохранённые VPN-профили');
+  }
+}
+async function refreshInstalledApps() {
+  if (!nativeVpn) { renderInstalledApps(); return; }
+  $('#appSelectionCount').textContent = 'Загружаем приложения…';
+  try {
+    const result = await nativeVpn.getInstalledApps();
+    installedApps = result.apps || [];
+    renderInstalledApps();
+  } catch (error) {
+    installedApps = [];
+    renderInstalledApps();
+    showToast(error?.message || 'Android не предоставил список приложений');
+  }
+}
+$('#routeServer').addEventListener('change', () => { renderRouteProfileState(); renderInstalledApps(); });
+$('#refreshApps').addEventListener('click', refreshInstalledApps);
+$('#selectAllApps').addEventListener('click', () => {
+  if (!nativeVpn || !installedApps.length) return;
+  appSelections[currentRouteServer()] = currentRouteApps().length === installedApps.length ? [] : installedApps.map(app => app.packageName);
+  persistAppSelections();
+  renderInstalledApps();
+  renderRouteProfileState();
+});
+$('#wireguardFile').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  if (!nativeVpn) { showToast('Импорт WireGuard доступен только в Android-приложении'); event.target.value = ''; return; }
+  if (!file.name.toLowerCase().endsWith('.conf') || file.size > 65536) {
+    showToast('Нужен файл WireGuard .conf размером до 64 КБ'); event.target.value = ''; return;
+  }
+  try {
+    const config = await file.text();
+    const id = currentRouteServer();
+    const server = servers.find(item => item.id === id);
+    await nativeVpn.saveProfile({ id, name: server?.name || file.name.replace(/\.conf$/i, ''), config });
+    vpnProfiles[id] = { id, name: server?.name || file.name };
+    renderRouteServers();
+    showToast('WireGuard-профиль сохранён зашифрованно на устройстве');
+  } catch (error) {
+    showToast(error?.message || 'Не удалось импортировать WireGuard .conf');
+  }
+  event.target.value = '';
+});
+$('#deleteWireguardProfile').addEventListener('click', async () => {
+  const id = currentRouteServer();
+  if (!nativeVpn || !vpnProfiles[id]) return;
+  try {
+    if (routeVpnActive) {
+      await nativeVpn.disconnect();
+      routeVpnActive = false;
+    }
+    await nativeVpn.deleteProfile({ id });
+    delete vpnProfiles[id];
+    renderRouteServers();
+    showToast('WireGuard-профиль удалён');
+  } catch (error) { showToast(error?.message || 'Не удалось удалить профиль'); }
+});
+$('#routeConnectButton').addEventListener('click', async () => {
+  if (!nativeVpn) { showToast('WireGuard VPN доступен только в Android APK'); return; }
+  if (routeVpnActive) {
+    try {
+      await nativeVpn.disconnect();
+      routeVpnActive = false;
+      renderRouteProfileState();
+      showToast('WireGuard отключён; интернет идёт напрямую');
+    } catch (error) { showToast(error?.message || 'Не удалось отключить VPN'); }
+    return;
+  }
+  const profileId = currentRouteServer();
+  const includedApplications = currentRouteApps();
+  if (!vpnProfiles[profileId]) { showToast('Сначала импортируйте .conf для выбранной локации'); return; }
+  if (!includedApplications.length) { showToast('Отметьте приложения, которые должны идти через VPN'); return; }
+  $('#routeConnectButton').disabled = true;
+  $('#routeStateTitle').textContent = 'Подключаем WireGuard…';
+  $('#routeStateDescription').textContent = 'Android может запросить системное разрешение на VPN.';
+  try {
+    await nativeVpn.connect({ profileId, includedApplications });
+    routeVpnActive = true;
+    renderRouteProfileState();
+    showToast(`VPN подключён · ${includedApplications.length} приложений`);
+  } catch (error) {
+    routeVpnActive = false;
+    renderRouteProfileState();
+    showToast(error?.message || 'Не удалось подключить WireGuard');
+  } finally { $('#routeConnectButton').disabled = false; }
+});
+refreshWireGuardProfiles();
+refreshInstalledApps();
