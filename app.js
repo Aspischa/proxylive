@@ -849,15 +849,53 @@ function parseSimpleClash(text) {
   }
   return proxies;
 }
-function buildSingBoxConfig(outbound, includedPackages = []) {
+function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
   const packages = [...new Set(includedPackages)].filter(value => /^[A-Za-z0-9_.]+$/.test(value));
+  const candidates = (Array.isArray(candidateOutbounds) ? candidateOutbounds : [candidateOutbounds])
+    .filter(outbound => outbound && typeof outbound === 'object' && outbound.server && Number(outbound.server_port) > 0)
+    .slice(0, 8)
+    .map((outbound, index) => ({ ...JSON.parse(JSON.stringify(outbound)), tag: `proxy-${index + 1}` }));
+  if (!candidates.length) throw new Error('Нет корректных прокси-профилей для sing-box');
+  const proxyGroup = candidates.length > 1
+    ? { type: 'urltest', tag: 'proxy', outbounds: candidates.map(outbound => outbound.tag), url: 'https://www.gstatic.com/generate_204', interval: '20s', tolerance: 80, idle_timeout: '90s', interrupt_exist_connections: true }
+    : { ...candidates[0], tag: 'proxy' };
   return {
     log: { level: 'warn' },
     dns: { servers: [{ type: 'tls', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' }], final: 'remote-dns' },
     inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
-    outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+    outbounds: candidates.length > 1
+      ? [...candidates, { type: 'direct', tag: 'direct' }, proxyGroup]
+      : [proxyGroup, { type: 'direct', tag: 'direct' }],
     route: { auto_detect_interface: true, final: 'proxy' }
   };
+}
+function collectSingBoxFailoverOutbounds(selectedNode) {
+  const supported = new Set(['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria2', 'tuic']);
+  const others = catalogNodes
+    .filter(node => node && node.id !== selectedNode.id && node.availability !== 'unreachable')
+    .sort((a, b) => {
+      const aReachable = a.availability === 'reachable';
+      const bReachable = b.availability === 'reachable';
+      if (aReachable !== bReachable) return aReachable ? -1 : 1;
+      if (aReachable && bReachable && Number(a.latencyMs || 0) !== Number(b.latencyMs || 0)) return Number(a.latencyMs || 0) - Number(b.latencyMs || 0);
+      return (a.country || 'ZZ').localeCompare(b.country || 'ZZ') || a.name.localeCompare(b.name, 'ru');
+    });
+  const candidates = [];
+  const seen = new Set();
+  for (const node of [selectedNode, ...others]) {
+    if (candidates.length >= 8) break;
+    try {
+      const outbound = node.outbound || (node.uri ? proxyUriToOutbound(node.uri) : null);
+      if (!outbound || !supported.has(String(outbound.type || '').toLowerCase())) continue;
+      const identityProfile = JSON.parse(JSON.stringify(outbound));
+      delete identityProfile.tag;
+      const identity = JSON.stringify(identityProfile);
+      if (seen.has(identity)) continue;
+      seen.add(identity);
+      candidates.push({ ...JSON.parse(JSON.stringify(outbound)), tag: `proxy-${candidates.length + 1}` });
+    } catch { /* An invalid feed entry should not prevent a valid node from being used. */ }
+  }
+  return candidates;
 }
 function extractProxyLines(text) {
   const normalized = text.replace(/^\uFEFF/, '').trim();
@@ -1000,7 +1038,9 @@ async function connectCatalogNode(nodeId) {
       await new Promise(resolve => setTimeout(resolve, 400));
     }
     const id = stableNodeProfileId(node.id);
-    const config = buildSingBoxConfig(outbound, includedApplications);
+    const failoverOutbounds = collectSingBoxFailoverOutbounds(node);
+    if (!failoverOutbounds.length) failoverOutbounds.push({ ...JSON.parse(JSON.stringify(outbound)), tag: 'proxy-1' });
+    const config = buildSingBoxConfig(failoverOutbounds, includedApplications);
     await singBoxVpn.saveNode({ id, name: node.name, config: JSON.stringify(config) });
     await singBoxVpn.connect({ id, includedApplications });
     startRequested = true;
@@ -1022,9 +1062,11 @@ async function connectCatalogNode(nodeId) {
     activeVpnEngine = 'singbox';
     routeVpnActive = true;
     renderRouteProfileState();
-    $('#statusKicker').textContent = 'SING-BOX VPN АКТИВЕН';
-    $('#statusTitle').textContent = `VPN · ${node.name}`;
-    $('#statusSub').textContent = `Через sing-box идут отмеченные приложения (${includedApplications.length}); остальные — напрямую.`;
+    $('#statusKicker').textContent = failoverOutbounds.length > 1 ? 'SING-BOX VPN · АВТОПЕРЕКЛЮЧЕНИЕ' : 'SING-BOX VPN · ОДИН УЗЕЛ';
+    $('#statusTitle').textContent = failoverOutbounds.length > 1 ? 'Автопереключение включено' : `VPN · ${node.name}`;
+    $('#statusSub').textContent = failoverOutbounds.length > 1
+      ? `sing-box проверяет резервные узлы и переключается при сбое; приложений через VPN: ${includedApplications.length}.`
+      : `В каталоге нет резервного узла; приложений через VPN: ${includedApplications.length}.`;
     $('#statusOrb').classList.add('connected');
     $('#connectText').textContent = 'Отключить';
     $('#connectButton').classList.add('is-connected');
