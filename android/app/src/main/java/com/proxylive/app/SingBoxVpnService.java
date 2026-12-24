@@ -378,34 +378,13 @@ public class SingBoxVpnService extends VpnService {
 
     private void addPrefixes(Builder builder, List<RoutePrefix> prefixes, boolean address) {
         for (RoutePrefix prefix : prefixes) {
-            String host = prefix.getAddress();
-            int bits = prefix.getPrefix();
+            String host = prefix.address();
+            int bits = prefix.prefix();
             if (host == null || host.isEmpty() || bits < 0) {
                 throw new IllegalStateException("Некорректный CIDR-параметр TUN от libbox");
             }
             if (address) builder.addAddress(host, bits); else builder.addRoute(host, bits);
         }
-    }
-
-    private int number(Object target, String getter, int fallback) {
-        Object value = call(target, getter);
-        return value instanceof Number ? ((Number) value).intValue() : fallback;
-    }
-
-    private boolean bool(Object target, String getter, boolean fallback) {
-        Object value = call(target, getter);
-        return value instanceof Boolean ? (Boolean) value : fallback;
-    }
-
-    private String string(Object target, String getter, String fallback) {
-        Object value = call(target, getter);
-        return value == null ? fallback : String.valueOf(value);
-    }
-
-    private Object call(Object target, String name) {
-        if (target == null) return null;
-        try { return findNoArgMethod(target.getClass(), name).invoke(target); }
-        catch (Exception ignored) { return null; }
     }
 
     private Object construct(Class<?> type, String... paths) throws Exception {
