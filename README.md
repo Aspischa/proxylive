@@ -19,10 +19,11 @@ Open the local or preview URL. The Android project is in `android/`; build a deb
 - MTProto profile generator: enter the address of your own VPS; the app creates a cryptographically random secret, Telegram link, and Docker launch command for `telegrammessenger/proxy`.
 - Generated MTProto secrets are configuration only: the app cannot provision a server or make a proxy live without a VPS, Docker, an open port, and a running MTProxy service.
 - Android-only WireGuard VPN routing: import a real `.conf` file for each location, choose installed apps that should use the tunnel, and leave all unselected apps on the normal connection. Android displays its standard VPN consent prompt. Only one Android VPN can run at a time.
-- The GitHub catalog fetches public VLESS/VMess/Trojan/Shadowsocks-style URI feeds, deduplicates nodes, and refreshes stale sources every six hours when opened. Only known URI schemes are parsed; source files are never executed. Public nodes are untrusted.
-- **Current engine limitation:** GitHub catalogue entries are currently browsable/copyable, but they do not yet start a tunnel. The native runtime in this build is WireGuard-only. Actual per-app routing for VLESS/VMess/Trojan/Clash needs the sing-box/libbox engine integration (GPL-3.0) before those nodes can connect.
-- WireGuard profiles are held in Android encrypted shared preferences; browser preview cannot start a VPN. Demo locations are labels only until a real profile is imported.
-- Android minimum SDK is 24 because of the WireGuard tunnel library.
+- Android sing-box/libbox VPN runtime is integrated for VLESS, VMess, Trojan, Shadowsocks, Hysteria2, and TUIC nodes from URI links, simple Clash YAML `proxies:` lists, or sing-box JSON outbounds. Choose apps in Routing, then tap a compatible catalog node's connect button; selected apps use the tunnel and the rest stay direct.
+- The catalog accepts HTTPS subscription URLs and local `.txt`, `.yaml`/`.yml`, and `.json` files. Android fetches subscriptions natively to avoid WebView CORS restrictions. Subscription content is treated as untrusted data; only recognized proxy fields are imported.
+- sing-box and WireGuard profile secrets are stored in Android encrypted shared preferences. Browser preview cannot start a VPN. Demo locations are labels only until a real profile is imported.
+- sing-box/libbox is GPL-3.0. This project and APK source are distributed under GPL-3.0; third-party license text and notices are included in the APK assets. Every automatic APK release also attaches the exact Live-TG-Proxy source archive; the bundled sing-box source is linked in the release notes and license notice.
+- Android minimum SDK is 24 for the WireGuard and sing-box native runtimes.
 
 ## Android APK
 

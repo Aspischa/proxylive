@@ -360,6 +360,8 @@ $('#openGeneratedTelegram').addEventListener('click', () => {
 
 // Android-only WireGuard integration. Profile contents never enter browser storage.
 const nativeVpn = window.Capacitor?.Plugins?.WireGuardVpn || null;
+const singBoxVpn = window.Capacitor?.Plugins?.SingBoxVpn || null;
+let activeVpnEngine = 'wireguard';
 let installedApps = [];
 let vpnProfiles = {};
 let routeVpnActive = false;
@@ -387,8 +389,8 @@ function renderRouteProfileState() {
   const profile = vpnProfiles[id];
   $('#routeProfileState').textContent = profile ? `✓ ${profile.name || 'WireGuard'} сохранён в зашифрованном хранилище Android.` : 'Профиль не импортирован для выбранной локации.';
   $('#deleteWireguardProfile').disabled = !profile || !nativeVpn;
-  $('#routeStateTitle').textContent = routeVpnActive ? 'WireGuard подключён' : 'VPN выключен';
-  $('#routeStateDescription').textContent = routeVpnActive ? `Туннель активен · выбранных приложений: ${currentRouteApps().length}` : (profile ? 'Профиль готов. Выберите приложения для маршрутизации.' : 'Сначала импортируйте WireGuard .conf для этой локации.');
+  $('#routeStateTitle').textContent = routeVpnActive ? `${activeVpnEngine === 'singbox' ? 'sing-box' : 'WireGuard'} подключён` : 'VPN выключен';
+  $('#routeStateDescription').textContent = routeVpnActive ? `Туннель активен · выбранных приложений: ${currentRouteApps().length}` : (profile ? 'Профиль WireGuard готов. Либо запустите узел sing-box из каталога.' : 'Импортируйте WireGuard .conf или выберите узел sing-box в каталоге.');
   $('#routeStateIcon').classList.toggle('active', routeVpnActive);
   $('#routeConnectButton').textContent = routeVpnActive ? 'Отключить VPN' : 'Подключить выбранные приложения →';
   $('#routeConnectButton').classList.toggle('disconnect', routeVpnActive);
@@ -430,8 +432,11 @@ async function refreshWireGuardProfiles() {
     vpnProfiles = {};
     for (const profile of result.profiles || []) vpnProfiles[profile.id] = profile;
     renderRouteServers();
-    const status = await nativeVpn.status();
-    routeVpnActive = status.state === 'connected';
+    const wgStatus = await nativeVpn.status();
+    let sbStatus = { state: 'disconnected' };
+    if (singBoxVpn) sbStatus = await singBoxVpn.status();
+    activeVpnEngine = sbStatus.state === 'connected' ? 'singbox' : 'wireguard';
+    routeVpnActive = wgStatus.state === 'connected' || sbStatus.state === 'connected';
     renderRouteProfileState();
   } catch (error) {
     renderRouteServers();
@@ -484,7 +489,7 @@ $('#deleteWireguardProfile').addEventListener('click', async () => {
   const id = currentRouteServer();
   if (!nativeVpn || !vpnProfiles[id]) return;
   try {
-    if (routeVpnActive) {
+    if (routeVpnActive && activeVpnEngine === 'wireguard') {
       await nativeVpn.disconnect();
       routeVpnActive = false;
     }
@@ -515,6 +520,7 @@ async function connectNativeVpn(profileId) {
   $('#routeStateDescription').textContent = 'Android может запросить системное разрешение на VPN.';
   try {
     await nativeVpn.connect({ profileId, includedApplications });
+    activeVpnEngine = 'wireguard';
     routeVpnActive = true;
     renderRouteProfileState();
     $('#statusKicker').textContent = 'WIREGUARD VPN АКТИВЕН';
@@ -531,10 +537,14 @@ async function connectNativeVpn(profileId) {
   } finally { $('#routeConnectButton').disabled = false; }
 }
 async function disconnectNativeVpn() {
-  if (!nativeVpn) return;
+  if (!nativeVpn && !singBoxVpn) return;
+  const engineName = activeVpnEngine === 'singbox' ? 'sing-box' : 'WireGuard';
   try {
-    await nativeVpn.disconnect();
+    if (activeVpnEngine === 'singbox' && singBoxVpn) await singBoxVpn.disconnect();
+    else if (nativeVpn) await nativeVpn.disconnect();
+    else await singBoxVpn.disconnect();
     routeVpnActive = false;
+    activeVpnEngine = 'wireguard';
     renderRouteProfileState();
     $('#statusKicker').textContent = 'СОЕДИНЕНИЕ НЕ АКТИВНО';
     $('#statusTitle').textContent = 'Готовы подключиться?';
@@ -542,7 +552,7 @@ async function disconnectNativeVpn() {
     $('#statusOrb').classList.remove('connected');
     $('#connectText').textContent = 'Подключить';
     $('#connectButton').classList.remove('is-connected');
-    showToast('WireGuard отключён; трафик приложений идёт напрямую');
+    showToast(`${engineName} отключён; приложения идут напрямую`);
   } catch (error) { showToast(error?.message || 'Не удалось отключить VPN'); }
 }
 $('#routeConnectButton').addEventListener('click', async () => {
@@ -559,6 +569,7 @@ const BUILTIN_GITHUB_SOURCES = [
   { id: 'gh-free-nodes', name: 'free-nodes / v2rayfree', url: 'https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub' },
   { id: 'gh-free18', name: 'free18 / v2ray', url: 'https://raw.githubusercontent.com/free18/v2ray/main/v.txt' }
 ];
+const BUILTIN_SOURCE_URLS = new Set(BUILTIN_GITHUB_SOURCES.map(source => source.url));
 let catalogSources = (() => {
   try {
     const custom = JSON.parse(localStorage.getItem('live-tg-github-sources') || '[]');
@@ -568,6 +579,9 @@ let catalogSources = (() => {
 let catalogNodes = (() => {
   try { return JSON.parse(localStorage.getItem('live-tg-github-nodes') || '[]'); } catch { return []; }
 })();
+// Don't leave credentials from user-added feeds/files in plaintext WebView storage.
+catalogNodes = catalogNodes.filter(node => BUILTIN_SOURCE_URLS.has(node.sourceUrl));
+try { localStorage.setItem('live-tg-github-nodes', JSON.stringify(catalogNodes)); } catch {}
 let catalogSourceStatus = (() => {
   try { return JSON.parse(localStorage.getItem('live-tg-github-status') || '{}'); } catch { return {}; }
 })();
@@ -613,19 +627,198 @@ function parseProxyUri(line, sourceUrl) {
   const cleanName = name.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 100);
   return { id: `${protocol}:${host}:${port}:${cleanName}`, protocol: protocol === 'hysteria2' ? 'hy2' : protocol, host, port, name: cleanName || `${protocol.toUpperCase()} · ${host}`, country, sourceUrl, uri: raw };
 }
+function queryValue(params, ...keys) {
+  for (const key of keys) { const value = params.get(key); if (value != null && value !== '') return value; }
+  return '';
+}
+function boolParam(value) { return /^(1|true|yes)$/i.test(String(value || '')); }
+function proxyUriToOutbound(uri) {
+  const raw = String(uri || '').trim();
+  const scheme = raw.slice(0, raw.indexOf('://')).toLowerCase();
+  if (scheme === 'vmess') {
+    const payload = JSON.parse(decodeBase64Text(raw.slice(raw.indexOf('://') + 3).split('#')[0]));
+    const outbound = { type: 'vmess', tag: 'proxy', server: payload.add, server_port: Number(payload.port), uuid: payload.id, alter_id: Number(payload.aid || 0), security: payload.scy || 'auto' };
+    if (/^(tls|true)$/i.test(payload.tls || '')) outbound.tls = { enabled: true, server_name: payload.sni || payload.host || payload.add, insecure: false };
+    if (payload.net === 'ws') outbound.transport = { type: 'ws', path: payload.path || '/', headers: payload.host ? { Host: payload.host } : {} };
+    else if (payload.net === 'grpc') outbound.transport = { type: 'grpc', service_name: payload.path || '' };
+    return outbound;
+  }
+  let rawUrl = raw;
+  if (scheme === 'ss') {
+    let body = raw.slice(raw.indexOf('://') + 3).split('#')[0];
+    if (!body.includes('@')) {
+      const decoded = decodeBase64Text(body);
+      if (decoded.includes('@')) body = decoded;
+    }
+    const at = body.lastIndexOf('@');
+    if (at < 0) throw new Error('Некорректная Shadowsocks-ссылка');
+    let credentials = body.slice(0, at);
+    try { credentials = decodeURIComponent(credentials); } catch {}
+    if (!credentials.includes(':')) credentials = decodeBase64Text(credentials);
+    const separator = credentials.indexOf(':');
+    if (separator < 1) throw new Error('Не найден метод/пароль Shadowsocks');
+    const address = new URL(`ss://${body.slice(at + 1)}`);
+    return { type: 'shadowsocks', tag: 'proxy', server: address.hostname, server_port: Number(address.port), method: credentials.slice(0, separator), password: credentials.slice(separator + 1) };
+  }
+  const parsed = new URL(rawUrl);
+  const host = parsed.hostname;
+  const port = Number(parsed.port || (scheme === 'hy2' || scheme === 'hysteria2' ? 443 : 443));
+  const params = parsed.searchParams;
+  const tls = () => {
+    const security = queryValue(params, 'security');
+    const enabled = ['vless','vmess','trojan','hy2','hysteria2','tuic'].includes(scheme) && (scheme !== 'vless' && scheme !== 'vmess' || security === 'tls' || security === 'reality' || boolParam(params.get('tls')));
+    if (!enabled) return null;
+    const value = { enabled: true, server_name: queryValue(params, 'sni', 'peer') || host, insecure: boolParam(queryValue(params, 'allowInsecure', 'insecure')) };
+    const alpn = queryValue(params, 'alpn'); if (alpn) value.alpn = alpn.split(',').map(x => x.trim()).filter(Boolean);
+    const fp = queryValue(params, 'fp', 'fingerprint'); if (fp) value.utls = { enabled: true, fingerprint: fp };
+    if (security === 'reality') value.reality = { enabled: true, public_key: queryValue(params, 'pbk', 'publicKey'), short_id: queryValue(params, 'sid', 'shortId') };
+    return value;
+  };
+  const transport = () => {
+    const network = queryValue(params, 'type', 'network');
+    if (network === 'ws') { const item = { type: 'ws', path: queryValue(params, 'path') || '/' }; const h = queryValue(params, 'host'); if (h) item.headers = { Host: h }; return item; }
+    if (network === 'grpc') return { type: 'grpc', service_name: queryValue(params, 'serviceName', 'service_name') };
+    if (network === 'http' || network === 'h2') return { type: 'http', path: queryValue(params, 'path') || '/', host: queryValue(params, 'host').split(',').filter(Boolean) };
+    return null;
+  };
+  if (scheme === 'vless' || scheme === 'vmess') {
+    const result = { type: scheme, tag: 'proxy', server: host, server_port: port, uuid: decodeURIComponent(parsed.username), flow: queryValue(params, 'flow') };
+    const t = tls(); if (t) result.tls = t;
+    const x = transport(); if (x) result.transport = x;
+    return result;
+  }
+  if (scheme === 'trojan') {
+    const result = { type: 'trojan', tag: 'proxy', server: host, server_port: port, password: decodeURIComponent(parsed.username), tls: tls() || { enabled: true, server_name: host, insecure: false } };
+    const x = transport(); if (x) result.transport = x;
+    return result;
+  }
+  if (scheme === 'hy2' || scheme === 'hysteria2') {
+    const result = { type: 'hysteria2', tag: 'proxy', server: host, server_port: port, password: decodeURIComponent(parsed.username), tls: tls() || { enabled: true, server_name: host, insecure: false } };
+    const obfs = queryValue(params, 'obfs'); if (obfs) result.obfs = { type: obfs, password: queryValue(params, 'obfs-password', 'obfs_password') };
+    return result;
+  }
+  if (scheme === 'tuic') {
+    const credentials = decodeURIComponent(parsed.username).split(':');
+    return { type: 'tuic', tag: 'proxy', server: host, server_port: port, uuid: credentials[0], password: decodeURIComponent(parsed.password || credentials.slice(1).join(':')), congestion_control: queryValue(params, 'congestion_control') || 'bbr', udp_relay_mode: queryValue(params, 'udp_relay_mode') || 'native', tls: tls() || { enabled: true, server_name: host, insecure: false } };
+  }
+  throw new Error(`Пока не поддержан sing-box-протокол: ${scheme}`);
+}
+function outboundFromClash(proxy) {
+  const type = String(proxy.type || '').toLowerCase();
+  const server = proxy.server;
+  const port = Number(proxy.port);
+  if (!server || !port) throw new Error('В Clash-профиле отсутствует server/port');
+  const outbound = { type: type === 'ss' ? 'shadowsocks' : (type === 'hy2' ? 'hysteria2' : type), tag: 'proxy', server, server_port: port };
+  if (['vless','vmess'].includes(type)) {
+    outbound.uuid = proxy.uuid;
+    if (type === 'vmess') { outbound.alter_id = Number(proxy.alterId || 0); outbound.security = proxy.cipher || 'auto'; }
+    if (proxy.flow) outbound.flow = proxy.flow;
+    if (proxy.tls || proxy.servername || proxy['skip-cert-verify']) outbound.tls = { enabled: true, server_name: proxy.servername || server, insecure: Boolean(proxy['skip-cert-verify']) };
+    if (proxy.network === 'ws') outbound.transport = { type: 'ws', path: proxy['ws-opts.path'] || '/', headers: proxy['ws-opts.headers.Host'] ? { Host: proxy['ws-opts.headers.Host'] } : {} };
+    if (proxy.network === 'grpc') outbound.transport = { type: 'grpc', service_name: proxy['grpc-opts.grpc-service-name'] || '' };
+    if (proxy['reality-opts.public-key']) outbound.tls = { ...(outbound.tls || { enabled: true, server_name: proxy.servername || server }), reality: { enabled: true, public_key: proxy['reality-opts.public-key'], short_id: proxy['reality-opts.short-id'] || '' } };
+  } else if (type === 'trojan') {
+    outbound.password = proxy.password;
+    outbound.tls = { enabled: true, server_name: proxy.sni || proxy.servername || server, insecure: Boolean(proxy['skip-cert-verify']) };
+  } else if (type === 'ss') {
+    outbound.method = proxy.cipher;
+    outbound.password = proxy.password;
+  } else if (type === 'hysteria2' || type === 'hy2') {
+    outbound.password = proxy.password;
+    outbound.tls = { enabled: true, server_name: proxy.sni || server, insecure: Boolean(proxy['skip-cert-verify']) };
+    if (proxy['obfs'] || proxy['obfs-password']) outbound.obfs = { type: proxy['obfs'] || 'salamander', password: proxy['obfs-password'] || '' };
+  } else if (type === 'tuic') {
+    outbound.uuid = proxy.uuid; outbound.password = proxy.password;
+    outbound.tls = { enabled: true, server_name: proxy.sni || server, insecure: Boolean(proxy['skip-cert-verify']) };
+    outbound.congestion_control = proxy['congestion-controller'] || 'bbr';
+    outbound.udp_relay_mode = proxy['udp-relay-mode'] || 'native';
+  } else throw new Error(`Clash-протокол ${type} не поддержан`);
+  return outbound;
+}
+function parseSimpleClash(text) {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/);
+  const start = lines.findIndex(line => /^proxies\s*:\s*(?:#.*)?$/.test(line.trim()));
+  if (start < 0) return [];
+  const proxies = []; let current = null; const parents = [];
+  const unquote = value => { let v = value.trim().replace(/\s+#.*$/, ''); if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1,-1); if (/^(true|false)$/i.test(v)) return v.toLowerCase() === 'true'; if (/^-?\d+(?:\.\d+)?$/.test(v)) return Number(v); return v; };
+  for (let i = start + 1; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.trim() && !/^\s/.test(line)) break;
+    const item = line.match(/^(\s*)-\s*(.*)$/);
+    if (item) {
+      current = {}; proxies.push(current); parents.length = 0;
+      const pair = item[2].match(/^([\w-]+)\s*:\s*(.*)$/);
+      if (pair) current[pair[1]] = unquote(pair[2]);
+      continue;
+    }
+    if (!current || !line.trim() || /^\s*#/.test(line)) continue;
+    const pair = line.match(/^(\s*)([\w-]+)\s*:\s*(.*)$/);
+    if (!pair) continue;
+    const indent = pair[1].length;
+    while (parents.length && parents[parents.length - 1].indent >= indent) parents.pop();
+    const path = [...parents.map(p => p.key), pair[2]].join('.');
+    if (pair[3].trim()) current[path] = unquote(pair[3]);
+    else parents.push({ indent, key: pair[2] });
+  }
+  return proxies;
+}
+function buildSingBoxConfig(outbound, includedPackages = []) {
+  const packages = [...new Set(includedPackages)].filter(value => /^[A-Za-z0-9_.]+$/.test(value));
+  return {
+    log: { level: 'warn' },
+    dns: { servers: [{ type: 'tls', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' }], final: 'remote-dns' },
+    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 9000, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
+    outbounds: [outbound, { type: 'direct', tag: 'direct' }],
+    route: { auto_detect_interface: true, final: 'proxy' }
+  };
+}
 function extractProxyLines(text) {
   const normalized = text.replace(/^\uFEFF/, '').trim();
+  if (/^\s*proxies\s*:/m.test(normalized)) {
+    const fromClash = [];
+    for (const item of parseSimpleClash(normalized)) {
+      try {
+        const outbound = outboundFromClash(item);
+        const name = String(item.name || `${outbound.type} · ${outbound.server}`).slice(0,100);
+        fromClash.push({ id: `clash:${outbound.type}:${outbound.server}:${outbound.server_port}:${name}`, protocol: outbound.type === 'shadowsocks' ? 'ss' : outbound.type === 'hysteria2' ? 'hy2' : outbound.type, host: outbound.server, port: String(outbound.server_port), name, country: '', sourceUrl: '', uri: '', outbound, format: 'Clash YAML' });
+      } catch (e) { console.warn('Skipping unsupported Clash proxy', e); }
+    }
+    if (fromClash.length) return [...new Map(fromClash.map(node => [node.id,node])).values()];
+  }
+  try {
+    const singbox = JSON.parse(normalized);
+    if (Array.isArray(singbox.outbounds)) {
+      const supported = new Set(['vless','vmess','trojan','shadowsocks','hysteria2','tuic']);
+      const imported = singbox.outbounds.filter(outbound => supported.has(outbound.type) && outbound.server && outbound.server_port).map((outbound, index) => {
+        const copy = { ...outbound, tag: 'proxy' };
+        delete copy.detour;
+        delete copy.domain_resolver;
+        const name = String(outbound.tag || `${outbound.type} · ${outbound.server}`).slice(0,100);
+        return { id: `singbox:${outbound.type}:${outbound.server}:${outbound.server_port}:${index}`, protocol: outbound.type === 'shadowsocks' ? 'ss' : outbound.type === 'hysteria2' ? 'hy2' : outbound.type, host: outbound.server, port: String(outbound.server_port), name, country: '', sourceUrl: '', uri: '', outbound: copy, format: 'sing-box JSON' };
+      });
+      if (imported.length) return imported;
+    }
+  } catch {}
   const candidates = [normalized];
   if (!/^[a-z][a-z0-9+.-]*:\/\//im.test(normalized)) {
     const decoded = decodeBase64Text(normalized);
-    if (decoded) candidates.push(decoded);
+    if (decoded && decoded !== normalized) {
+      if (/^\s*(?:proxies\s*:|\{)/.test(decoded)) {
+        const unpacked = extractProxyLines(decoded);
+        if (unpacked.length) return unpacked;
+      }
+      candidates.push(decoded);
+    }
   }
   const result = [];
   for (const candidate of candidates) {
     const lines = candidate.split(/[\r\n\s]+/);
     for (const line of lines) {
       const parsed = parseProxyUri(line, '');
-      if (parsed) result.push(parsed);
+      if (parsed) {
+        try { parsed.outbound = proxyUriToOutbound(parsed.uri); } catch {}
+        result.push(parsed);
+      }
     }
   }
   return [...new Map(result.map(node => [node.id, node])).values()];
@@ -649,12 +842,15 @@ function renderCatalogSources() {
 }
 function persistCatalog() {
   try {
-    localStorage.setItem('live-tg-github-nodes', JSON.stringify(catalogNodes.slice(0, 3000)));
+    localStorage.setItem('live-tg-github-nodes', JSON.stringify(catalogNodes.filter(node => BUILTIN_SOURCE_URLS.has(node.sourceUrl)).slice(0, 3000)));
     localStorage.setItem('live-tg-github-status', JSON.stringify(catalogSourceStatus));
   } catch { showToast('Каталог не помещается в память браузера — удалите лишние источники'); }
 }
 function renderCatalog() {
   renderCatalogSources();
+  for (const node of catalogNodes) {
+    if (!node.outbound && node.uri) { try { node.outbound = proxyUriToOutbound(node.uri); } catch {} }
+  }
   const sorted = [...catalogNodes].sort((a, b) => (a.country || 'ZZ').localeCompare(b.country || 'ZZ') || a.name.localeCompare(b.name));
   $('#catalogNodeTitle').textContent = `Найденные узлы · ${sorted.length}`;
   const latest = Object.values(catalogSourceStatus).map(item => item.updatedAt).filter(Boolean).sort().at(-1);
@@ -663,21 +859,72 @@ function renderCatalog() {
   const query = $('#catalogSearch').value.trim().toLowerCase();
   const shown = sorted.filter(node => (protocol === 'all' || node.protocol === protocol) && (!query || `${node.name} ${node.country} ${node.host}`.toLowerCase().includes(query))).slice(0, 500);
   $('#catalogNodesList').innerHTML = shown.length ? shown.map(node => `
-    <article class="catalog-node"><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-untrusted">НЕ ПРОВЕРЕН</span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">Копировать ссылку</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Источники ещё не обновлялись — нажмите «Обновить сейчас».'}</div>`;
+    <article class="catalog-node"><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-untrusted">НЕ ПРОВЕРЕН</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Источники ещё не обновлялись — нажмите «Обновить сейчас».'}</div>`;
   document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
     const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
-    if (node) copyText(node.uri);
+    if (node) copyText(node.uri || JSON.stringify(node.outbound, null, 2));
   }));
+  document.querySelectorAll('[data-connect-node]').forEach(button => button.addEventListener('click', () => connectCatalogNode(button.dataset.connectNode)));
 }
 async function copyText(value) {
   try { await navigator.clipboard.writeText(value); showToast('Ссылка скопирована'); }
   catch { showToast('Браузер не разрешил доступ к буферу обмена'); }
 }
+function stableNodeProfileId(id) {
+  let hash = 2166136261;
+  for (const char of String(id)) { hash ^= char.charCodeAt(0); hash = Math.imul(hash, 16777619); }
+  return `catalog-${(hash >>> 0).toString(16)}`;
+}
+async function connectCatalogNode(nodeId) {
+  if (!singBoxVpn) { showToast('sing-box доступен в Android APK; соберите/установите последнюю версию'); return; }
+  const node = catalogNodes.find(item => item.id === nodeId);
+  if (!node) return;
+  let outbound = node.outbound;
+  try { if (!outbound && node.uri) outbound = proxyUriToOutbound(node.uri); }
+  catch (error) { showToast(error?.message || 'Не удалось разобрать конфигурацию узла'); return; }
+  if (!outbound) { showToast('Этот формат пока можно только просмотреть или скопировать'); return; }
+  const includedApplications = currentRouteApps();
+  if (!includedApplications.length) {
+    showView('routing');
+    showToast('Сначала отметьте приложения в разделе «Маршрутизация», затем запустите узел из каталога');
+    return;
+  }
+  const button = document.querySelector(`[data-connect-node="${CSS.escape(nodeId)}"]`);
+  if (button) { button.disabled = true; button.textContent = 'Подключаем…'; }
+  try {
+    const id = stableNodeProfileId(node.id);
+    const config = buildSingBoxConfig(outbound, includedApplications);
+    await singBoxVpn.saveNode({ id, name: node.name, config: JSON.stringify(config) });
+    await singBoxVpn.connect({ id, includedApplications });
+    let engineStatus = { state: 'connecting' };
+    for (let attempt = 0; attempt < 60; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      engineStatus = await singBoxVpn.status();
+      if (engineStatus.state === 'connected') break;
+      if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог подключиться');
+    }
+    if (engineStatus.state !== 'connected') throw new Error(engineStatus.error || 'Истекло время ожидания запуска sing-box');
+    activeVpnEngine = 'singbox';
+    routeVpnActive = true;
+    renderRouteProfileState();
+    $('#statusKicker').textContent = 'SING-BOX VPN АКТИВЕН';
+    $('#statusTitle').textContent = `VPN · ${node.name}`;
+    $('#statusSub').textContent = `Через sing-box идут отмеченные приложения (${includedApplications.length}); остальные — напрямую.`;
+    $('#statusOrb').classList.add('connected');
+    $('#connectText').textContent = 'Отключить';
+    $('#connectButton').classList.add('is-connected');
+    showToast(`sing-box запускается · ${includedApplications.length} приложений`);
+  } catch (error) {
+    showToast(error?.message || 'Не удалось запустить sing-box');
+  } finally {
+    if (button) { button.disabled = false; button.textContent = 'Подключить через sing-box'; }
+  }
+}
 async function refreshCatalog(force = true) {
   if (catalogRefreshPromise) return catalogRefreshPromise;
   const dueSources = catalogSources.filter(source => {
     const updatedAt = catalogSourceStatus[source.id]?.updatedAt;
-    return force || !updatedAt || Date.now() - Date.parse(updatedAt) >= 6 * 60 * 60 * 1000;
+    return force || !updatedAt || Date.now() - Date.parse(updatedAt) >= 6 * 60 * 60 * 1000 || (source.custom && !catalogNodes.some(node => node.sourceUrl === source.url));
   });
   if (!dueSources.length && catalogNodes.length) { renderCatalog(); return; }
   catalogRefreshPromise = (async () => {
@@ -688,11 +935,17 @@ async function refreshCatalog(force = true) {
       const existing = new Map(catalogNodes.map(node => [node.id, node]));
       try {
         const parsedUrl = new URL(source.url);
-        if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'raw.githubusercontent.com') throw new Error('Разрешены только HTTPS raw.githubusercontent.com');
-        const response = await fetch(source.url, { cache: 'no-store', redirect: 'follow', headers: { Accept: 'text/plain' } });
-        if (!response.ok) throw new Error(`GitHub ответил ${response.status}`);
-        if (new URL(response.url).hostname !== 'raw.githubusercontent.com') throw new Error('Переадресация за пределы GitHub заблокирована');
-        const text = await response.text();
+        if (parsedUrl.protocol !== 'https:') throw new Error('Подписки должны использовать HTTPS');
+        let text;
+        if (singBoxVpn && window.Capacitor?.isNativePlatform?.()) {
+          const response = await singBoxVpn.fetchSubscription({ url: source.url });
+          text = response.content;
+        } else {
+          const response = await fetch(source.url, { cache: 'no-store', redirect: 'follow', headers: { Accept: 'text/plain, application/yaml, application/json' } });
+          if (!response.ok) throw new Error(`Сервер ответил ${response.status}`);
+          if (new URL(response.url).protocol !== 'https:') throw new Error('Небезопасное перенаправление заблокировано');
+          text = await response.text();
+        }
         if (text.length > 2_000_000) throw new Error('Файл источника больше 2 МБ');
         const nodes = extractProxyLines(text);
         for (const node of nodes) {
@@ -718,19 +971,37 @@ async function refreshCatalog(force = true) {
 $('#refreshCatalog').addEventListener('click', () => refreshCatalog(true));
 $('#catalogProtocolFilter').addEventListener('change', renderCatalog);
 $('#catalogSearch').addEventListener('input', renderCatalog);
+$('#subscriptionFile').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    if (file.size > 2_000_000) throw new Error('Файл больше 2 МБ');
+    const text = await file.text();
+    const nodes = extractProxyLines(text);
+    if (!nodes.length) throw new Error('Не найдено поддерживаемых URI, Clash YAML или sing-box JSON');
+    const sourceUrl = `file:${file.name}`;
+    const existing = new Map(catalogNodes.map(node => [node.id, node]));
+    for (const node of nodes) { node.sourceUrl = sourceUrl; existing.set(node.id, node); }
+    catalogNodes = [...existing.values()].slice(0, 3000);
+    catalogSourceStatus[sourceUrl] = { updatedAt: new Date().toISOString(), count: nodes.length, error: '' };
+    persistCatalog(); renderCatalog();
+    showToast(`Импортировано профилей: ${nodes.length}`);
+  } catch (error) { showToast(error?.message || 'Не удалось импортировать файл'); }
+  event.target.value = '';
+});
 $('#addCatalogSourceForm').addEventListener('submit', event => {
   event.preventDefault();
   const url = $('#catalogSourceUrl').value.trim();
   try {
     const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 'raw.githubusercontent.com' || parsed.pathname.split('/').filter(Boolean).length < 4) throw new Error();
+    if (parsed.protocol !== 'https:' || !parsed.hostname || parsed.username || parsed.password) throw new Error();
   } catch {
-    showToast('Вставьте прямую HTTPS-ссылку на файл raw.githubusercontent.com');
+    showToast('Добавьте ссылку на подписку по HTTPS без логина и пароля в URL');
     return;
   }
-  if (catalogSources.some(source => source.url === url)) { showToast('Такой источник уже добавлен'); return; }
-  const parts = new URL(url).pathname.split('/').filter(Boolean);
-  const source = { id: `custom-${Date.now()}`, name: `${parts[0]} / ${parts[1]} · ${parts.slice(3).join('/')}`, url, custom: true };
+  if (catalogSources.some(source => source.url === url)) { showToast('Такая подписка уже добавлена'); return; }
+  const parsed = new URL(url);
+  const source = { id: `custom-${Date.now()}`, name: `${parsed.hostname} · ${parsed.pathname.split('/').filter(Boolean).at(-1) || 'subscription'}`, url, custom: true };
   catalogSources.push(source);
   localStorage.setItem('live-tg-github-sources', JSON.stringify(catalogSources.filter(item => item.custom)));
   $('#catalogSourceUrl').value = '';
