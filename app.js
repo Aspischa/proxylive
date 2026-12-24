@@ -586,6 +586,7 @@ let catalogSourceStatus = (() => {
   try { return JSON.parse(localStorage.getItem('live-tg-github-status') || '{}'); } catch { return {}; }
 })();
 let catalogRefreshPromise = null;
+let catalogLastProbeAt = Number(localStorage.getItem('live-tg-github-last-probe') || 0);
 function decodeBase64Text(value) {
   try {
     const normalized = value.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
@@ -625,7 +626,7 @@ function parseProxyUri(line, sourceUrl) {
   const countryMatch = `${name} ${host}`.match(/(?:^|[\s|_-])(FI|NL|SE|DE|US|GB|FR|JP|HK|SG|CA|CH|TR|PL|RU|AT|IT|ES)(?:[\s|_\-.]|$)/i);
   const country = countryMatch ? countryMatch[1].toUpperCase() : '';
   const cleanName = name.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 100);
-  return { id: `${protocol}:${host}:${port}:${cleanName}`, protocol: protocol === 'hysteria2' ? 'hy2' : protocol, host, port, name: cleanName || `${protocol.toUpperCase()} · ${host}`, country, sourceUrl, uri: raw };
+  return { id: `${protocol}:${stableNodeProfileId(raw)}`, protocol: protocol === 'hysteria2' ? 'hy2' : protocol, host, port, name: cleanName || `${protocol.toUpperCase()} · ${host}`, country, sourceUrl, uri: raw };
 }
 function queryValue(params, ...keys) {
   for (const key of keys) { const value = params.get(key); if (value != null && value !== '') return value; }
@@ -780,7 +781,7 @@ function extractProxyLines(text) {
       try {
         const outbound = outboundFromClash(item);
         const name = String(item.name || `${outbound.type} · ${outbound.server}`).slice(0,100);
-        fromClash.push({ id: `clash:${outbound.type}:${outbound.server}:${outbound.server_port}:${name}`, protocol: outbound.type === 'shadowsocks' ? 'ss' : outbound.type === 'hysteria2' ? 'hy2' : outbound.type, host: outbound.server, port: String(outbound.server_port), name, country: '', sourceUrl: '', uri: '', outbound, format: 'Clash YAML' });
+        fromClash.push({ id: `clash:${stableNodeProfileId(JSON.stringify(outbound))}`, protocol: outbound.type === 'shadowsocks' ? 'ss' : outbound.type === 'hysteria2' ? 'hy2' : outbound.type, host: outbound.server, port: String(outbound.server_port), name, country: '', sourceUrl: '', uri: '', outbound, format: 'Clash YAML' });
       } catch (e) { console.warn('Skipping unsupported Clash proxy', e); }
     }
     if (fromClash.length) return [...new Map(fromClash.map(node => [node.id,node])).values()];
@@ -794,7 +795,7 @@ function extractProxyLines(text) {
         delete copy.detour;
         delete copy.domain_resolver;
         const name = String(outbound.tag || `${outbound.type} · ${outbound.server}`).slice(0,100);
-        return { id: `singbox:${outbound.type}:${outbound.server}:${outbound.server_port}:${index}`, protocol: outbound.type === 'shadowsocks' ? 'ss' : outbound.type === 'hysteria2' ? 'hy2' : outbound.type, host: outbound.server, port: String(outbound.server_port), name, country: '', sourceUrl: '', uri: '', outbound: copy, format: 'sing-box JSON' };
+        return { id: `singbox:${stableNodeProfileId(JSON.stringify(copy))}:${index}`, protocol: outbound.type === 'shadowsocks' ? 'ss' : outbound.type === 'hysteria2' ? 'hy2' : outbound.type, host: outbound.server, port: String(outbound.server_port), name, country: '', sourceUrl: '', uri: '', outbound: copy, format: 'sing-box JSON' };
       });
       if (imported.length) return imported;
     }
@@ -828,8 +829,9 @@ function renderCatalogSources() {
     const status = catalogSourceStatus[source.id] || {};
     const nodeCount = catalogNodes.filter(node => node.sourceUrl === source.url).length;
     const time = status.updatedAt ? new Date(status.updatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : 'не обновлялся';
-    return `<div class="catalog-source-row"><span class="source-dot ${status.error ? 'error' : status.updatedAt ? 'ready' : ''}"></span><div class="source-copy"><strong>${escapeHtml(source.name)}</strong><small>${escapeHtml(source.url)}</small></div><span class="source-count">${nodeCount} узлов</span><span class="source-time">${escapeHtml(time)}</span>${source.custom ? `<button class="source-remove" data-remove-source="${escapeAttr(source.id)}" aria-label="Удалить источник">×</button>` : ''}</div>`;
+    return `<div class="catalog-source-row"><span class="source-dot ${status.error ? 'error' : status.updatedAt ? 'ready' : ''}"></span><div class="source-copy"><strong>${escapeHtml(source.name)}</strong><small><a class="source-link" href="${escapeAttr(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.url)}</a></small></div><span class="source-count">${nodeCount} узлов</span><span class="source-time">${escapeHtml(time)}</span>${status.error ? `<small class="source-error">${escapeHtml(status.error)}</small>` : ''}<button class="source-fetch" data-refresh-source="${escapeAttr(source.id)}">Скачать / обновить</button>${source.custom ? `<button class="source-remove" data-remove-source="${escapeAttr(source.id)}" aria-label="Удалить источник">×</button>` : ''}</div>`;
   }).join('');
+  document.querySelectorAll('[data-refresh-source]').forEach(button => button.addEventListener('click', () => refreshCatalog(true, button.dataset.refreshSource)));
   document.querySelectorAll('[data-remove-source]').forEach(button => button.addEventListener('click', () => {
     const source = catalogSources.find(item => item.id === button.dataset.removeSource);
     catalogSources = catalogSources.filter(item => item.id !== button.dataset.removeSource);
@@ -859,7 +861,7 @@ function renderCatalog() {
   const query = $('#catalogSearch').value.trim().toLowerCase();
   const shown = sorted.filter(node => (protocol === 'all' || node.protocol === protocol) && (!query || `${node.name} ${node.country} ${node.host}`.toLowerCase().includes(query))).slice(0, 500);
   $('#catalogNodesList').innerHTML = shown.length ? shown.map(node => `
-    <article class="catalog-node"><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-untrusted">НЕ ПРОВЕРЕН</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Источники ещё не обновлялись — нажмите «Обновить сейчас».'}</div>`;
+    <article class="catalog-node"><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Нажмите «Скачать и проверить список», чтобы загрузить узлы из источников.'}</div>`;
   document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
     const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
     if (node) copyText(node.uri || JSON.stringify(node.outbound, null, 2));
@@ -920,16 +922,56 @@ async function connectCatalogNode(nodeId) {
     if (button) { button.disabled = false; button.textContent = 'Подключить через sing-box'; }
   }
 }
-async function refreshCatalog(force = true) {
+async function probeCatalogNodes(force = false) {
+  if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) return { checked: 0, removed: 0, skipped: catalogNodes.length, unavailable: true };
+  const now = Date.now();
+  if (!force && now - catalogLastProbeAt < 20 * 60 * 1000) return { checked: 0, removed: 0, skipped: 0 };
+  const candidates = catalogNodes.filter(node => node.host && node.port).sort((a, b) => Date.parse(a.checkedAt || 0) - Date.parse(b.checkedAt || 0)).slice(0, 100);
+  if (!candidates.length) return { checked: 0, removed: 0, skipped: 0, udpSkipped: 0 };
+  $('#catalogNodeTitle').textContent = `Проверяем доступность · ${candidates.length}`;
+  const results = [];
+  for (let offset = 0; offset < candidates.length; offset += 100) {
+    const batch = candidates.slice(offset, offset + 100).map(node => ({ id: node.id, host: node.host, port: Number(node.port), protocol: node.protocol }));
+    const response = await singBoxVpn.probeNodes({ nodes: batch });
+    results.push(...(response.results || []));
+  }
+  const byId = new Map(results.map(result => [result.id, result]));
+  let removed = 0;
+  const kept = [];
+  for (const node of catalogNodes) {
+    const result = byId.get(node.id);
+    if (!result) { kept.push(node); continue; }
+    node.checkedAt = new Date(now).toISOString();
+    node.availability = result.status;
+    node.availabilityDetail = result.detail || '';
+    node.latencyMs = Number(result.latencyMs || 0);
+    if (result.status === 'unreachable') { removed++; continue; }
+    kept.push(node);
+  }
+  catalogNodes = kept;
+  catalogLastProbeAt = now;
+  try { localStorage.setItem('live-tg-github-last-probe', String(now)); } catch {}
+  persistCatalog();
+  renderCatalog();
+  return { checked: results.length, removed, skipped: Math.max(0, catalogNodes.length - candidates.length), udpSkipped: results.filter(result => result.status === 'udp-unknown').length };
+}
+async function refreshCatalog(force = true, onlySourceId = null) {
   if (catalogRefreshPromise) return catalogRefreshPromise;
   const dueSources = catalogSources.filter(source => {
+    if (onlySourceId && source.id !== onlySourceId) return false;
     const updatedAt = catalogSourceStatus[source.id]?.updatedAt;
     return force || !updatedAt || Date.now() - Date.parse(updatedAt) >= 6 * 60 * 60 * 1000 || (source.custom && !catalogNodes.some(node => node.sourceUrl === source.url));
   });
-  if (!dueSources.length && catalogNodes.length) { renderCatalog(); return; }
+  if (!dueSources.length && catalogNodes.length) {
+    if (force || Date.now() - catalogLastProbeAt >= 20 * 60 * 1000) {
+      try { await probeCatalogNodes(true); } catch (error) { showToast(error?.message || 'Не удалось проверить серверы; список оставлен без изменений'); }
+    }
+    renderCatalog();
+    return;
+  }
   catalogRefreshPromise = (async () => {
     $('#refreshCatalog').disabled = true;
-    $('#refreshCatalog').innerHTML = '<span>↻</span> Обновляем…';
+    $('#refreshCatalog').innerHTML = '<span>↻</span> Скачиваем и проверяем…';
     let added = 0;
     for (const source of dueSources) {
       const existing = new Map(catalogNodes.map(node => [node.id, node]));
@@ -948,12 +990,17 @@ async function refreshCatalog(force = true) {
         }
         if (text.length > 2_000_000) throw new Error('Файл источника больше 2 МБ');
         const nodes = extractProxyLines(text);
+        if (text.trim() && !nodes.length) throw new Error('Источник скачан, но поддерживаемые узлы не найдены; прежний список сохранён');
         for (const node of nodes) {
           node.sourceUrl = source.url;
-          if (!existing.has(node.id)) added++;
-          existing.set(node.id, node);
+          node.availability = 'untested';
+          node.checkedAt = '';
+          if (!existing.has(node.id) || existing.get(node.id).sourceUrl !== source.url) added++;
         }
-        catalogNodes = [...existing.values()].slice(0, 3000);
+        // Replace this source's snapshot so nodes removed upstream disappear from the catalog.
+        const merged = new Map(catalogNodes.filter(node => node.sourceUrl !== source.url).map(node => [node.id, node]));
+        for (const node of nodes) merged.set(node.id, node);
+        catalogNodes = [...merged.values()].slice(0, 3000);
         catalogSourceStatus[source.id] = { updatedAt: new Date().toISOString(), count: nodes.length, error: '' };
       } catch (error) {
         catalogSourceStatus[source.id] = { ...(catalogSourceStatus[source.id] || {}), error: error?.message || 'Ошибка загрузки' };
@@ -961,10 +1008,19 @@ async function refreshCatalog(force = true) {
       persistCatalog();
       renderCatalog();
     }
+    let probe = { checked: 0, removed: 0, skipped: catalogNodes.length };
+    try { probe = await probeCatalogNodes(true); }
+    catch (error) { console.warn('Could not probe catalog nodes', error); }
     $('#refreshCatalog').disabled = false;
-    $('#refreshCatalog').innerHTML = '<span>↻</span> Обновить сейчас';
+    $('#refreshCatalog').innerHTML = '<span>↻</span> Скачать и проверить список';
     catalogRefreshPromise = null;
-    showToast(added ? `Обновление завершено · добавлено ${added} новых узлов` : 'Источники проверены · новых узлов нет');
+    const parts = [`Загружено: +${added}`, `узлов в списке: ${catalogNodes.length}`];
+    if (probe.unavailable) parts.push('проверка портов доступна в Android-приложении');
+    else if (probe.checked) parts.push(`проверено TCP-портов: ${probe.checked}`);
+    if (probe.removed) parts.push(`нет ответа дважды — удалены: ${probe.removed}`);
+    if (probe.udpSkipped) parts.push(`UDP без handshake-пробы: ${probe.udpSkipped}`);
+    if (!probe.unavailable && probe.skipped) parts.push(`не проверено: ${probe.skipped}`);
+    showToast(parts.join(' · '));
   })();
   return catalogRefreshPromise;
 }
