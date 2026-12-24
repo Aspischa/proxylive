@@ -228,9 +228,9 @@ public class SingBoxVpnService extends VpnService {
         return tun.getFd();
     }
 
-    private List<Object> getLibboxInterfaces() throws Exception {
+    private Object getLibboxInterfaces() throws Exception {
         ConnectivityManager manager = getSystemService(ConnectivityManager.class);
-        if (manager == null) return Collections.emptyList();
+        if (manager == null) return createNetworkInterfaceIterator(Collections.emptyList());
         List<Object> result = new ArrayList<>();
         Class<?> model = Class.forName("io.nekohasekai.libbox.NetworkInterface");
         for (Network network : manager.getAllNetworks()) {
@@ -254,26 +254,55 @@ public class SingBoxVpnService extends VpnService {
                     .forEach(address -> gateways.add(address.getHostAddress()));
             int flags = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ? 65 : 0;
             boolean metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-            List<String> searchDomains = links.getDomains() == null ? Collections.emptyList() : Collections.singletonList(links.getDomains());
             result.add(createNetworkInterface(model, networkInterface.getIndex(), networkInterface.getMTU(),
-                    networkInterface.getName(), addresses, flags, 0, dns, searchDomains, gateways, metered));
+                    networkInterface.getName(), addresses, flags, 0, dns, gateways, metered));
         }
-        return result;
+        return createNetworkInterfaceIterator(result);
+    }
+
+    private Object createNetworkInterfaceIterator(List<Object> values) throws Exception {
+        Class<?> iteratorType = Class.forName("io.nekohasekai.libbox.NetworkInterfaceIterator");
+        final int[] index = {0};
+        return Proxy.newProxyInstance(iteratorType.getClassLoader(), new Class<?>[]{iteratorType}, (proxy, method, args) -> {
+            String name = method.getName();
+            if (name.equalsIgnoreCase("hasNext")) return index[0] < values.size();
+            if (name.equalsIgnoreCase("next")) return index[0] < values.size() ? values.get(index[0]++) : null;
+            if (name.equals("toString")) return "LiveTGProxyNetworkInterfaceIterator";
+            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+            if (name.equals("equals")) return proxy == (args == null ? null : args[0]);
+            return defaultValue(method.getReturnType());
+        });
+    }
+
+    private Object createStringIterator(List<String> values) throws Exception {
+        Class<?> iteratorType = Class.forName("io.nekohasekai.libbox.StringIterator");
+        final int[] index = {0};
+        return Proxy.newProxyInstance(iteratorType.getClassLoader(), new Class<?>[]{iteratorType}, (proxy, method, args) -> {
+            String name = method.getName();
+            if (name.equalsIgnoreCase("len")) return values.size() - index[0];
+            if (name.equalsIgnoreCase("hasNext")) return index[0] < values.size();
+            if (name.equalsIgnoreCase("next")) return index[0] < values.size() ? values.get(index[0]++) : "";
+            if (name.equals("toString")) return "LiveTGProxyStringIterator";
+            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+            if (name.equals("equals")) return proxy == (args == null ? null : args[0]);
+            return defaultValue(method.getReturnType());
+        });
     }
 
     private Object createNetworkInterface(Class<?> type, int index, int mtu, String name, List<String> addresses,
-                                          int flags, int interfaceType, List<String> dns, List<String> searchDomains,
-                                          List<String> gateways, boolean metered) throws Exception {
-        Object[] values = {index, mtu, name, addresses, flags, interfaceType, dns, searchDomains, gateways, metered};
+                                          int flags, int interfaceType, List<String> dns, List<String> gateways,
+                                          boolean metered) throws Exception {
+        Object addressIterator = createStringIterator(addresses);
+        Object dnsIterator = createStringIterator(dns);
+        Object gatewayIterator = createStringIterator(gateways);
+        Object[] values = {index, mtu, name, addressIterator, flags, interfaceType, dnsIterator, gatewayIterator, metered};
         for (Constructor<?> constructor : type.getDeclaredConstructors()) {
             if (constructor.getParameterCount() != values.length) continue;
             Class<?>[] parameterTypes = constructor.getParameterTypes();
             Object[] arguments = values.clone();
             boolean compatible = true;
             for (int i = 0; i < parameterTypes.length; i++) {
-                if (parameterTypes[i].isArray() && values[i] instanceof List) {
-                    arguments[i] = ((List<?>) values[i]).toArray(new String[0]);
-                } else if (!parameterTypes[i].isInstance(arguments[i]) && parameterTypes[i].isPrimitive()) {
+                if (!parameterTypes[i].isInstance(arguments[i]) && parameterTypes[i].isPrimitive()) {
                     if (parameterTypes[i] == int.class && arguments[i] instanceof Number) arguments[i] = ((Number) arguments[i]).intValue();
                     else if (parameterTypes[i] == boolean.class && arguments[i] instanceof Boolean) { }
                     else compatible = false;
@@ -288,14 +317,12 @@ public class SingBoxVpnService extends VpnService {
         setIfPresent(item, "setMTU", mtu);
         setIfPresent(item, "setMtu", mtu);
         setIfPresent(item, "setName", name);
-        setIfPresent(item, "setAddresses", addresses);
+        setIfPresent(item, "setAddresses", addressIterator);
         setIfPresent(item, "setFlags", flags);
         setIfPresent(item, "setType", interfaceType);
-        setIfPresent(item, "setDNSServer", dns);
-        setIfPresent(item, "setDnsServer", dns);
-        setIfPresent(item, "setDNSSearchDomain", searchDomains);
-        setIfPresent(item, "setDnsSearchDomain", searchDomains);
-        setIfPresent(item, "setGateway", gateways);
+        setIfPresent(item, "setDNSServer", dnsIterator);
+        setIfPresent(item, "setDnsServer", dnsIterator);
+        setIfPresent(item, "setGateway", gatewayIterator);
         setIfPresent(item, "setMetered", metered);
         return item;
     }
