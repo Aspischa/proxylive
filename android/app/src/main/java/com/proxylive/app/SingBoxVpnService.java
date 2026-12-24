@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
@@ -11,6 +12,8 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
@@ -37,9 +40,23 @@ public class SingBoxVpnService extends VpnService {
     public static final String EXTRA_PACKAGES = "includedApplications";
     private static final String TAG = "LiveTGProxySingBox";
     private static final String CHANNEL_ID = "singbox-vpn";
+    public static final String STATUS_PREFS = "singbox_runtime_status";
+    public static final String STATUS_STATE = "state";
+    public static final String STATUS_ERROR = "error";
+    public static final String STATUS_UPDATED_AT = "updatedAt";
     public static volatile String state = "disconnected";
     public static volatile String lastError = "";
 
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable heartbeat = new Runnable() {
+        @Override public void run() {
+            if ("connected".equals(state)) {
+                getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS)
+                        .edit().putLong(STATUS_UPDATED_AT, System.currentTimeMillis()).apply();
+                mainHandler.postDelayed(this, 5000);
+            }
+        }
+    };
     private ParcelFileDescriptor tun;
     private Object commandServer;
     private List<String> allowedPackages = Collections.emptyList();
@@ -49,6 +66,16 @@ public class SingBoxVpnService extends VpnService {
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
+    }
+
+    private void publishState(String nextState, String error) {
+        state = nextState;
+        lastError = error == null ? "" : error;
+        getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS).edit()
+                .putString(STATUS_STATE, state)
+                .putString(STATUS_ERROR, lastError)
+                .putLong(STATUS_UPDATED_AT, System.currentTimeMillis())
+                .commit();
     }
 
     @Override
@@ -73,8 +100,7 @@ public class SingBoxVpnService extends VpnService {
             fail("Android не разрешил запустить VPN-службу: " + (error.getMessage() == null ? error.toString() : error.getMessage()));
             return START_NOT_STICKY;
         }
-        state = "connecting";
-        lastError = "";
+        publishState("connecting", "");
         stopping = false;
         final String finalConfig = config;
         new Thread(() -> startCore(finalConfig), "singbox-start").start();
@@ -110,8 +136,9 @@ public class SingBoxVpnService extends VpnService {
                 closeCommandServer();
                 return;
             }
-            state = "connected";
-            lastError = "";
+            publishState("connected", "");
+            mainHandler.removeCallbacks(heartbeat);
+            mainHandler.postDelayed(heartbeat, 5000);
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) manager.notify(48, buildNotification("VPN подключён"));
         } catch (Throwable error) {
@@ -393,7 +420,8 @@ public class SingBoxVpnService extends VpnService {
 
     private void stopTunnel() {
         stopping = true;
-        state = "disconnected";
+        mainHandler.removeCallbacks(heartbeat);
+        publishState("disconnected", "");
         try { closeCommandServer(); } catch (Exception e) { Log.w(TAG, "Failed to stop sing-box", e); }
         if (tun != null) {
             try { tun.close(); } catch (Exception ignored) { }
@@ -412,8 +440,8 @@ public class SingBoxVpnService extends VpnService {
     }
 
     private void fail(String message) {
-        state = "error";
-        lastError = message;
+        mainHandler.removeCallbacks(heartbeat);
+        publishState("error", message);
         Log.e(TAG, "sing-box error: " + message);
         try { closeCommandServer(); } catch (Exception ignored) { }
         if (tun != null) {
@@ -433,12 +461,13 @@ public class SingBoxVpnService extends VpnService {
     @Override
     public void onDestroy() {
         stopping = true;
+        mainHandler.removeCallbacks(heartbeat);
         try { closeCommandServer(); } catch (Exception ignored) { }
         if (tun != null) {
             try { tun.close(); } catch (Exception ignored) { }
             tun = null;
         }
-        state = "disconnected";
+        if (!"error".equals(state)) publishState("disconnected", "");
         super.onDestroy();
     }
 

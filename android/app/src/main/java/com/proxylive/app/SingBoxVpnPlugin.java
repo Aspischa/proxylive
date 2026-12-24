@@ -1,5 +1,6 @@
 package com.proxylive.app;
 
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
@@ -347,8 +348,18 @@ public class SingBoxVpnPlugin extends Plugin {
     @PluginMethod
     public void status(PluginCall call) {
         JSObject result = new JSObject();
-        result.put("state", SingBoxVpnService.state);
-        result.put("error", SingBoxVpnService.lastError);
+        SharedPreferences runtime = getContext().getSharedPreferences(
+                SingBoxVpnService.STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS);
+        String state = runtime.getString(SingBoxVpnService.STATUS_STATE, "disconnected");
+        String error = runtime.getString(SingBoxVpnService.STATUS_ERROR, "");
+        long updatedAt = runtime.getLong(SingBoxVpnService.STATUS_UPDATED_AT, 0L);
+        if (("connected".equals(state) && System.currentTimeMillis() - updatedAt > 15000)
+                || ("connecting".equals(state) && System.currentTimeMillis() - updatedAt > 30000)) {
+            state = "disconnected";
+            error = "VPN-служба остановилась; нажмите подключение ещё раз.";
+        }
+        result.put("state", state);
+        result.put("error", error);
         call.resolve(result);
     }
 
