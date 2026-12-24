@@ -23,7 +23,7 @@ Open the local or preview URL. The Android project is in `android/`; build a deb
 - The catalog accepts HTTPS subscription URLs and local `.txt`, `.yaml`/`.yml`, and `.json` files. Android fetches subscriptions natively to avoid WebView CORS restrictions. Subscription content is treated as untrusted data; only recognized proxy fields are imported.
 - sing-box and WireGuard profile secrets are stored in Android encrypted shared preferences. Browser preview cannot start a VPN. Demo locations are labels only until a real profile is imported.
 - sing-box/libbox is GPL-3.0. This project and APK source are distributed under GPL-3.0; third-party license text and notices are included in the APK assets. Every automatic APK release also attaches the exact Live-TG-Proxy source archive; the bundled sing-box source is linked in the release notes and license notice.
-- Android minimum SDK is 24 for the WireGuard and sing-box native runtimes.
+- Android minimum SDK is 24 for WireGuard and sing-box. The downloadable APK currently targets arm64-v8a to keep its file size manageable.
 
 ## Android APK
 
