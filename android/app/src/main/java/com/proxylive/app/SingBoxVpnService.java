@@ -58,6 +58,8 @@ public class SingBoxVpnService extends VpnService {
             return START_NOT_STICKY;
         }
         if (!ACTION_CONNECT.equals(intent.getAction())) return START_NOT_STICKY;
+        // Ignore duplicate starts while libbox is starting or already owns the VPN interface.
+        if ("connecting".equals(state) || "connected".equals(state)) return START_NOT_STICKY;
         String config = intent.getStringExtra(EXTRA_CONFIG);
         ArrayList<String> packages = intent.getStringArrayListExtra(EXTRA_PACKAGES);
         allowedPackages = packages == null ? Collections.emptyList() : new ArrayList<>(packages);
@@ -65,7 +67,12 @@ public class SingBoxVpnService extends VpnService {
             fail("Неполная конфигурация sing-box или не выбраны приложения.");
             return START_NOT_STICKY;
         }
-        startForeground(48, buildNotification("Запуск sing-box…"));
+        try {
+            startForeground(48, buildNotification("Запуск sing-box…"));
+        } catch (Throwable error) {
+            fail("Android не разрешил запустить VPN-службу: " + (error.getMessage() == null ? error.toString() : error.getMessage()));
+            return START_NOT_STICKY;
+        }
         state = "connecting";
         lastError = "";
         stopping = false;

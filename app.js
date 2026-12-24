@@ -82,7 +82,7 @@ function showView(name, options = {}) {
     view.style.display = active ? 'block' : 'none';
   });
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', routing: 'Маршрутизация', settings: 'Настройки' };
+  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', guide: 'Инструкция', routing: 'Маршрутизация', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
   $('#backButton').classList.toggle('visible', name !== 'overview');
   $('#backButton').setAttribute('aria-hidden', String(name === 'overview'));
@@ -226,7 +226,7 @@ document.querySelectorAll('.toggle').forEach(toggle => toggle.addEventListener('
   toggle.setAttribute('aria-pressed', String(isOn));
   showToast(isOn ? 'Настройка включена' : 'Настройка отключена');
 }));
-$('#helpButton').addEventListener('click', () => showToast('Центр поддержки скоро появится'));
+$('#helpButton').addEventListener('click', () => showView('guide'));
 $('#notifications').addEventListener('click', () => showToast('Уведомлений пока нет'));
 document.querySelector('.more-button').addEventListener('click', () => showToast('Профиль: бесплатный план'));
 document.querySelector('.dots').addEventListener('click', () => showToast('Статистика сбрасывается ежедневно'));
@@ -612,6 +612,7 @@ let catalogSourceStatus = (() => {
   } catch { return {}; }
 })();
 let catalogRefreshPromise = null;
+let singBoxConnectInFlight = false;
 let catalogLastProbeAt = Number(localStorage.getItem('live-tg-github-last-probe') || 0);
 function decodeBase64Text(value) {
   try {
@@ -905,34 +906,48 @@ function stableNodeProfileId(id) {
   return `catalog-${(hash >>> 0).toString(16)}`;
 }
 async function connectCatalogNode(nodeId) {
-  if (!singBoxVpn) { showToast('sing-box доступен в Android APK; соберите/установите последнюю версию'); return; }
+  if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) { showToast('Подключение sing-box доступно в установленном Android-приложении'); return; }
+  if (singBoxConnectInFlight) { showToast('Подождите: подключение уже выполняется'); return; }
   const node = catalogNodes.find(item => item.id === nodeId);
-  if (!node) return;
+  if (!node) { showToast('Узел уже удалён из каталога; обновите список'); return; }
   let outbound = node.outbound;
   try { if (!outbound && node.uri) outbound = proxyUriToOutbound(node.uri); }
   catch (error) { showToast(error?.message || 'Не удалось разобрать конфигурацию узла'); return; }
   if (!outbound) { showToast('Этот формат пока можно только просмотреть или скопировать'); return; }
-  const includedApplications = currentRouteApps();
+  const savedApplications = currentRouteApps();
+  const includedApplications = [...new Set(Array.isArray(savedApplications) ? savedApplications : [])].filter(value => typeof value === 'string' && /^[A-Za-z0-9_.]+$/.test(value));
   if (!includedApplications.length) {
     showView('routing');
-    showToast('Сначала отметьте приложения в разделе «Маршрутизация», затем запустите узел из каталога');
+    showToast('Сначала отметьте приложения в разделе «Маршрутизация», затем вернитесь в каталог');
     return;
   }
-  const button = document.querySelector(`[data-connect-node="${CSS.escape(nodeId)}"]`);
+  const button = [...document.querySelectorAll('[data-connect-node]')].find(item => item.dataset.connectNode === nodeId);
+  singBoxConnectInFlight = true;
   if (button) { button.disabled = true; button.textContent = 'Подключаем…'; }
+  let startRequested = false;
   try {
+    // Android permits only one active VPN at a time. Stop any existing tunnel cleanly first.
+    const wgStatus = nativeVpn ? await nativeVpn.status() : { state: 'disconnected' };
+    const sbStatus = await singBoxVpn.status();
+    if (wgStatus.state === 'connected' || wgStatus.state === 'connecting') await nativeVpn.disconnect();
+    if (sbStatus.state === 'connected' || sbStatus.state === 'connecting') await singBoxVpn.disconnect();
+    if (wgStatus.state === 'connected' || wgStatus.state === 'connecting' || sbStatus.state === 'connected' || sbStatus.state === 'connecting') {
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
     const id = stableNodeProfileId(node.id);
     const config = buildSingBoxConfig(outbound, includedApplications);
     await singBoxVpn.saveNode({ id, name: node.name, config: JSON.stringify(config) });
     await singBoxVpn.connect({ id, includedApplications });
+    startRequested = true;
     let engineStatus = { state: 'connecting' };
-    for (let attempt = 0; attempt < 60; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 500));
       engineStatus = await singBoxVpn.status();
       if (engineStatus.state === 'connected') break;
-      if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог подключиться');
+      if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог запустить этот профиль');
+      if (engineStatus.state === 'disconnected') throw new Error('Android остановил VPN-службу. Проверьте системное разрешение VPN и повторите попытку.');
     }
-    if (engineStatus.state !== 'connected') throw new Error(engineStatus.error || 'Истекло время ожидания запуска sing-box');
+    if (engineStatus.state !== 'connected') throw new Error(engineStatus.error || 'Время запуска VPN истекло. Узел может быть недоступен или профиль некорректен.');
     activeVpnEngine = 'singbox';
     routeVpnActive = true;
     renderRouteProfileState();
@@ -942,10 +957,13 @@ async function connectCatalogNode(nodeId) {
     $('#statusOrb').classList.add('connected');
     $('#connectText').textContent = 'Отключить';
     $('#connectButton').classList.add('is-connected');
-    showToast(`sing-box запускается · ${includedApplications.length} приложений`);
+    showToast(`Подключено через sing-box · приложений: ${includedApplications.length}`);
   } catch (error) {
-    showToast(error?.message || 'Не удалось запустить sing-box');
+    console.error('sing-box catalog connect failed', error);
+    if (startRequested) { try { await singBoxVpn.disconnect(); } catch {} }
+    showToast(error?.message || 'Не удалось запустить sing-box; приложение продолжает работать');
   } finally {
+    singBoxConnectInFlight = false;
     if (button) { button.disabled = false; button.textContent = 'Подключить через sing-box'; }
   }
 }
@@ -954,7 +972,7 @@ async function probeCatalogNodes(force = false) {
   const now = Date.now();
   if (!force && now - catalogLastProbeAt < 20 * 60 * 1000) return { checked: 0, removed: 0, skipped: 0 };
   const allCandidates = catalogNodes.filter(node => node.host && node.port).sort((a, b) => Date.parse(a.checkedAt || 0) - Date.parse(b.checkedAt || 0));
-  const candidates = allCandidates.slice(0, 100);
+  const candidates = allCandidates.slice(0, 12);
   if (!candidates.length) return { checked: 0, removed: 0, skipped: 0, udpSkipped: 0, pending: 0 };
   $('#catalogNodeTitle').textContent = `Проверяем доступность · ${candidates.length}`;
   const results = [];

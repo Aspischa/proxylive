@@ -3,6 +3,7 @@ package com.proxylive.app;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.VpnService;
 
@@ -23,6 +24,7 @@ import org.json.JSONArray;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
@@ -37,7 +39,7 @@ import java.util.concurrent.Future;
 public class SingBoxVpnPlugin extends Plugin {
     private static final String PREFS = "live_tg_proxy_singbox_profiles";
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService probeExecutor = Executors.newFixedThreadPool(8);
+    private final ExecutorService probeExecutor = Executors.newFixedThreadPool(4);
 
     private SharedPreferences securePreferences() throws Exception {
         MasterKey key = new MasterKey.Builder(getContext())
@@ -95,18 +97,27 @@ public class SingBoxVpnPlugin extends Plugin {
         });
     }
 
+    private Network findUnderlyingInternetNetwork() {
+        ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);
+        if (connectivity == null) return null;
+        for (Network network : connectivity.getAllNetworks()) {
+            NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return network;
+        }
+        return null;
+    }
+
     @PluginMethod
     public void probeNodes(PluginCall call) {
         JSArray nodes = call.getArray("nodes");
-        if (nodes == null || nodes.length() > 300) {
-            call.reject("Для проверки передайте не более 300 узлов за раз.");
+        if (nodes == null || nodes.length() > 20) {
+            call.reject("Проверяйте не более 20 узлов за раз.");
             return;
         }
-        ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);
-        NetworkCapabilities capabilities = connectivity == null || connectivity.getActiveNetwork() == null
-                ? null : connectivity.getNetworkCapabilities(connectivity.getActiveNetwork());
-        if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
-            call.reject("Интернет недоступен; список оставлен без изменений.");
+        Network probeNetwork = findUnderlyingInternetNetwork();
+        if (probeNetwork == null) {
+            call.reject("Не найдено обычное подключение к интернету; VPN-узлы не проверялись.");
             return;
         }
         networkExecutor.execute(() -> {
@@ -120,7 +131,7 @@ public class SingBoxVpnPlugin extends Plugin {
                     final String host = node.optString("host", "");
                     final String protocol = node.optString("protocol", "").toLowerCase(java.util.Locale.ROOT);
                     final int port = node.optInt("port", 0);
-                    pending.add(probeExecutor.submit(() -> probeOne(id, host, port, protocol)));
+                    pending.add(probeExecutor.submit(() -> probeOne(id, host, port, protocol, probeNetwork)));
                 }
                 JSArray results = new JSArray();
                 for (Future<JSObject> result : pending) results.put(result.get());
@@ -133,12 +144,12 @@ public class SingBoxVpnPlugin extends Plugin {
         });
     }
 
-    private JSObject probeOne(String id, String host, int port, String protocol) {
+    private JSObject probeOne(String id, String host, int port, String protocol, Network network) {
         JSObject result = new JSObject();
         result.put("id", id);
         if (protocol.equals("hy2") || protocol.equals("hysteria2") || protocol.equals("tuic")) {
             result.put("status", "udp-unknown");
-            result.put("detail", "Для проверки этого UDP-протокола нужен handshake; простой TCP-тест неприменим.");
+            result.put("detail", "Для UDP нужен протокольный handshake; TCP-проверка неприменима.");
             return result;
         }
         if (host.isEmpty() || host.length() > 253 || port < 1 || port > 65535) {
@@ -146,21 +157,43 @@ public class SingBoxVpnPlugin extends Plugin {
             result.put("detail", "Некорректный адрес или порт.");
             return result;
         }
+        final InetAddress[] addresses;
+        try {
+            addresses = network.getAllByName(host);
+        } catch (Exception dnsError) {
+            result.put("status", "unknown");
+            result.put("detail", "Не удалось разрешить DNS; узел оставлен в списке.");
+            return result;
+        }
+        if (addresses.length == 0) {
+            result.put("status", "unknown");
+            result.put("detail", "DNS не вернул адрес; узел оставлен в списке.");
+            return result;
+        }
         long started = System.nanoTime();
         Exception lastError = null;
-        // Require two failed TCP connects before pruning to avoid deleting nodes on a single packet loss.
+        // Use only the underlying non-VPN network and require two failed TCP connects before pruning.
         for (int attempt = 0; attempt < 2; attempt++) {
-            try (Socket socket = new Socket()) {
-                socket.connect(new InetSocketAddress(host, port), 2200);
-                result.put("status", "reachable");
-                result.put("latencyMs", (System.nanoTime() - started) / 1_000_000L);
-                result.put("detail", "TCP-порт отвечает; авторизация и работа прокси этим тестом не гарантируются.");
-                return result;
-            } catch (Exception e) {
-                lastError = e;
-                if (attempt == 0) {
-                    try { Thread.sleep(250); }
-                    catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); break; }
+            for (int addressIndex = 0; addressIndex < Math.min(addresses.length, 2); addressIndex++) {
+                InetAddress address = addresses[addressIndex];
+                try (Socket socket = new Socket()) {
+                    network.bindSocket(socket);
+                    socket.connect(new InetSocketAddress(address, port), 1600);
+                    result.put("status", "reachable");
+                    result.put("latencyMs", (System.nanoTime() - started) / 1_000_000L);
+                    result.put("detail", "TCP-порт отвечает; авторизация и работа прокси этим тестом не гарантируются.");
+                    return result;
+                } catch (Exception e) {
+                    lastError = e;
+                }
+            }
+            if (attempt == 0) {
+                try { Thread.sleep(200); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    result.put("status", "unknown");
+                    result.put("detail", "Проверка прервана; узел оставлен в списке.");
+                    return result;
                 }
             }
         }
