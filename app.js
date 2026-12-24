@@ -71,8 +71,9 @@ function showView(name) {
     view.style.display = active ? 'block' : 'none';
   });
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', routing: 'Маршрутизация', settings: 'Настройки' };
+  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', routing: 'Маршрутизация', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
+  if (name === 'catalog') openCatalog();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function setConnectionState(state) {
@@ -551,3 +552,193 @@ $('#routeConnectButton').addEventListener('click', async () => {
 });
 refreshWireGuardProfiles();
 refreshInstalledApps();
+
+// Public GitHub subscription feeds are treated as untrusted data: only parse known
+// proxy URI schemes; never execute content from a feed.
+const BUILTIN_GITHUB_SOURCES = [
+  { id: 'gh-free-nodes', name: 'free-nodes / v2rayfree', url: 'https://raw.githubusercontent.com/free-nodes/v2rayfree/main/sub' },
+  { id: 'gh-free18', name: 'free18 / v2ray', url: 'https://raw.githubusercontent.com/free18/v2ray/main/v.txt' }
+];
+let catalogSources = (() => {
+  try {
+    const custom = JSON.parse(localStorage.getItem('live-tg-github-sources') || '[]');
+    return [...BUILTIN_GITHUB_SOURCES, ...custom.filter(item => item && item.url && !BUILTIN_GITHUB_SOURCES.some(b => b.url === item.url))];
+  } catch { return [...BUILTIN_GITHUB_SOURCES]; }
+})();
+let catalogNodes = (() => {
+  try { return JSON.parse(localStorage.getItem('live-tg-github-nodes') || '[]'); } catch { return []; }
+})();
+let catalogSourceStatus = (() => {
+  try { return JSON.parse(localStorage.getItem('live-tg-github-status') || '{}'); } catch { return {}; }
+})();
+let catalogRefreshPromise = null;
+function decodeBase64Text(value) {
+  try {
+    const normalized = value.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    const binary = atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '='));
+    return new TextDecoder().decode(Uint8Array.from(binary, char => char.charCodeAt(0)));
+  } catch { return ''; }
+}
+function parseProxyUri(line, sourceUrl) {
+  const raw = line.trim().replace(/^['"]|['"]$/g, '');
+  const match = raw.match(/^(vless|vmess|trojan|ss|ssr|hy2|hysteria2|tuic|socks|http):\/\//i);
+  if (!match) return null;
+  const protocol = match[1].toLowerCase();
+  let name = '';
+  let host = '';
+  let port = '';
+  try {
+    if (protocol === 'vmess') {
+      const payload = decodeBase64Text(raw.slice(raw.indexOf('://') + 3).split('#')[0]);
+      const vmess = JSON.parse(payload);
+      name = vmess.ps || '';
+      host = vmess.add || '';
+      port = String(vmess.port || '');
+    } else {
+      const parsed = new URL(raw);
+      name = parsed.hash ? decodeURIComponent(parsed.hash.slice(1)) : '';
+      host = parsed.hostname || '';
+      port = parsed.port || '';
+      if (protocol === 'ss' && !host) {
+        const afterScheme = raw.slice(raw.indexOf('://') + 3).split('#')[0];
+        const serverPart = afterScheme.slice(afterScheme.lastIndexOf('@') + 1);
+        const address = serverPart.match(/^\[?([^\]:?#]+)\]?:?(\d+)?/);
+        if (address) { host = address[1]; port = port || address[2] || ''; }
+      }
+    }
+  } catch { return null; }
+  if (!host || host.length > 253) return null;
+  const countryMatch = `${name} ${host}`.match(/(?:^|[\s|_-])(FI|NL|SE|DE|US|GB|FR|JP|HK|SG|CA|CH|TR|PL|RU|AT|IT|ES)(?:[\s|_\-.]|$)/i);
+  const country = countryMatch ? countryMatch[1].toUpperCase() : '';
+  const cleanName = name.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 100);
+  return { id: `${protocol}:${host}:${port}:${cleanName}`, protocol: protocol === 'hysteria2' ? 'hy2' : protocol, host, port, name: cleanName || `${protocol.toUpperCase()} · ${host}`, country, sourceUrl, uri: raw };
+}
+function extractProxyLines(text) {
+  const normalized = text.replace(/^\uFEFF/, '').trim();
+  const candidates = [normalized];
+  if (!/^[a-z][a-z0-9+.-]*:\/\//im.test(normalized)) {
+    const decoded = decodeBase64Text(normalized);
+    if (decoded) candidates.push(decoded);
+  }
+  const result = [];
+  for (const candidate of candidates) {
+    const lines = candidate.split(/[\r\n\s]+/);
+    for (const line of lines) {
+      const parsed = parseProxyUri(line, '');
+      if (parsed) result.push(parsed);
+    }
+  }
+  return [...new Map(result.map(node => [node.id, node])).values()];
+}
+function renderCatalogSources() {
+  $('#catalogSourcesList').innerHTML = catalogSources.map(source => {
+    const status = catalogSourceStatus[source.id] || {};
+    const nodeCount = catalogNodes.filter(node => node.sourceUrl === source.url).length;
+    const time = status.updatedAt ? new Date(status.updatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : 'не обновлялся';
+    return `<div class="catalog-source-row"><span class="source-dot ${status.error ? 'error' : status.updatedAt ? 'ready' : ''}"></span><div class="source-copy"><strong>${escapeHtml(source.name)}</strong><small>${escapeHtml(source.url)}</small></div><span class="source-count">${nodeCount} узлов</span><span class="source-time">${escapeHtml(time)}</span>${source.custom ? `<button class="source-remove" data-remove-source="${escapeAttr(source.id)}" aria-label="Удалить источник">×</button>` : ''}</div>`;
+  }).join('');
+  document.querySelectorAll('[data-remove-source]').forEach(button => button.addEventListener('click', () => {
+    const source = catalogSources.find(item => item.id === button.dataset.removeSource);
+    catalogSources = catalogSources.filter(item => item.id !== button.dataset.removeSource);
+    catalogNodes = catalogNodes.filter(node => node.sourceUrl !== source?.url);
+    localStorage.setItem('live-tg-github-sources', JSON.stringify(catalogSources.filter(item => item.custom)));
+    persistCatalog();
+    renderCatalog();
+    showToast('Источник удалён');
+  }));
+}
+function persistCatalog() {
+  try {
+    localStorage.setItem('live-tg-github-nodes', JSON.stringify(catalogNodes.slice(0, 3000)));
+    localStorage.setItem('live-tg-github-status', JSON.stringify(catalogSourceStatus));
+  } catch { showToast('Каталог не помещается в память браузера — удалите лишние источники'); }
+}
+function renderCatalog() {
+  renderCatalogSources();
+  const sorted = [...catalogNodes].sort((a, b) => (a.country || 'ZZ').localeCompare(b.country || 'ZZ') || a.name.localeCompare(b.name));
+  $('#catalogNodeTitle').textContent = `Найденные узлы · ${sorted.length}`;
+  const latest = Object.values(catalogSourceStatus).map(item => item.updatedAt).filter(Boolean).sort().at(-1);
+  $('#catalogUpdatedAt').textContent = latest ? `Обновлено ${new Date(latest).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Ещё не обновлялись';
+  const protocol = $('#catalogProtocolFilter').value;
+  const query = $('#catalogSearch').value.trim().toLowerCase();
+  const shown = sorted.filter(node => (protocol === 'all' || node.protocol === protocol) && (!query || `${node.name} ${node.country} ${node.host}`.toLowerCase().includes(query))).slice(0, 500);
+  $('#catalogNodesList').innerHTML = shown.length ? shown.map(node => `
+    <article class="catalog-node"><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-untrusted">НЕ ПРОВЕРЕН</span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">Копировать ссылку</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Источники ещё не обновлялись — нажмите «Обновить сейчас».'}</div>`;
+  document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
+    const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
+    if (node) copyText(node.uri);
+  }));
+}
+async function copyText(value) {
+  try { await navigator.clipboard.writeText(value); showToast('Ссылка скопирована'); }
+  catch { showToast('Браузер не разрешил доступ к буферу обмена'); }
+}
+async function refreshCatalog(force = true) {
+  if (catalogRefreshPromise) return catalogRefreshPromise;
+  const dueSources = catalogSources.filter(source => {
+    const updatedAt = catalogSourceStatus[source.id]?.updatedAt;
+    return force || !updatedAt || Date.now() - Date.parse(updatedAt) >= 6 * 60 * 60 * 1000;
+  });
+  if (!dueSources.length && catalogNodes.length) { renderCatalog(); return; }
+  catalogRefreshPromise = (async () => {
+    $('#refreshCatalog').disabled = true;
+    $('#refreshCatalog').innerHTML = '<span>↻</span> Обновляем…';
+    let added = 0;
+    for (const source of dueSources) {
+      const existing = new Map(catalogNodes.map(node => [node.id, node]));
+      try {
+        const parsedUrl = new URL(source.url);
+        if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== 'raw.githubusercontent.com') throw new Error('Разрешены только HTTPS raw.githubusercontent.com');
+        const response = await fetch(source.url, { cache: 'no-store', redirect: 'follow', headers: { Accept: 'text/plain' } });
+        if (!response.ok) throw new Error(`GitHub ответил ${response.status}`);
+        if (new URL(response.url).hostname !== 'raw.githubusercontent.com') throw new Error('Переадресация за пределы GitHub заблокирована');
+        const text = await response.text();
+        if (text.length > 2_000_000) throw new Error('Файл источника больше 2 МБ');
+        const nodes = extractProxyLines(text);
+        for (const node of nodes) {
+          node.sourceUrl = source.url;
+          if (!existing.has(node.id)) added++;
+          existing.set(node.id, node);
+        }
+        catalogNodes = [...existing.values()].slice(0, 3000);
+        catalogSourceStatus[source.id] = { updatedAt: new Date().toISOString(), count: nodes.length, error: '' };
+      } catch (error) {
+        catalogSourceStatus[source.id] = { ...(catalogSourceStatus[source.id] || {}), error: error?.message || 'Ошибка загрузки' };
+      }
+      persistCatalog();
+      renderCatalog();
+    }
+    $('#refreshCatalog').disabled = false;
+    $('#refreshCatalog').innerHTML = '<span>↻</span> Обновить сейчас';
+    catalogRefreshPromise = null;
+    showToast(added ? `Обновление завершено · добавлено ${added} новых узлов` : 'Источники проверены · новых узлов нет');
+  })();
+  return catalogRefreshPromise;
+}
+$('#refreshCatalog').addEventListener('click', () => refreshCatalog(true));
+$('#catalogProtocolFilter').addEventListener('change', renderCatalog);
+$('#catalogSearch').addEventListener('input', renderCatalog);
+$('#addCatalogSourceForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const url = $('#catalogSourceUrl').value.trim();
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'raw.githubusercontent.com' || parsed.pathname.split('/').filter(Boolean).length < 4) throw new Error();
+  } catch {
+    showToast('Вставьте прямую HTTPS-ссылку на файл raw.githubusercontent.com');
+    return;
+  }
+  if (catalogSources.some(source => source.url === url)) { showToast('Такой источник уже добавлен'); return; }
+  const parts = new URL(url).pathname.split('/').filter(Boolean);
+  const source = { id: `custom-${Date.now()}`, name: `${parts[0]} / ${parts[1]} · ${parts.slice(3).join('/')}`, url, custom: true };
+  catalogSources.push(source);
+  localStorage.setItem('live-tg-github-sources', JSON.stringify(catalogSources.filter(item => item.custom)));
+  $('#catalogSourceUrl').value = '';
+  renderCatalog();
+  refreshCatalog(true);
+});
+function openCatalog() {
+  renderCatalog();
+  refreshCatalog(false);
+}
+renderCatalog();
