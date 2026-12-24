@@ -42,7 +42,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         if (singBoxReceiverRegistered) {
             unregisterReceiver(singBoxStatusReceiver);
             singBoxReceiverRegistered = false;
