@@ -41,7 +41,6 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 
 /** Android VPN host for sing-box/libbox. Reflection keeps this bridge tolerant of generated gomobile API details. */
 public class SingBoxVpnService extends VpnService {
@@ -77,6 +76,13 @@ public class SingBoxVpnService extends VpnService {
     private volatile CommandServer commandServer;
     private List<String> allowedPackages = Collections.emptyList();
     private volatile boolean stopping;
+    private volatile String startupPhaseCode = "SB-000";
+
+    private void publishPhase(String code, String label) {
+        startupPhaseCode = code;
+        Log.i(TAG, "startup phase " + code + ": " + label);
+        publishState("connecting", code + " · " + label);
+    }
 
     @Override
     public void onCreate() {
@@ -126,8 +132,8 @@ public class SingBoxVpnService extends VpnService {
             fail("Android не разрешил запустить VPN-службу: " + (error.getMessage() == null ? error.toString() : error.getMessage()));
             return START_NOT_STICKY;
         }
-        publishState("connecting", "");
         stopping = false;
+        publishPhase("SB-000", "Запуск службы sing-box");
         final String finalConfig = config;
         new Thread(() -> startCore(finalConfig), "singbox-start").start();
         return START_STICKY;
@@ -137,24 +143,23 @@ public class SingBoxVpnService extends VpnService {
         if (libboxSetupComplete) return;
         synchronized (LIBBOX_SETUP_LOCK) {
             if (libboxSetupComplete) return;
-            publishState("connecting", "Инициализация локали библиотеки sing-box");
-            try {
-                Libbox.setLocale(Locale.getDefault().toLanguageTag().replace('-', '_'));
-            } catch (Exception localeError) {
-                // Locale affects messages only; an unsupported device locale must not block VPN startup.
-                Log.w(TAG, "Unsupported libbox locale; using the built-in fallback", localeError);
+            publishPhase("SB-010", "Проверка каталогов библиотеки sing-box");
+            if (!base.isDirectory() || !work.isDirectory() || !cache.isDirectory()) {
+                throw new IllegalStateException("Не удалось подготовить каталог libbox для файлов приложения.");
             }
-            publishState("connecting", "Создание параметров библиотеки sing-box");
+            // Locale only changes libbox's diagnostic language. Skip this optional native call during
+            // startup so it cannot block the VPN path before setup; libbox's built-in locale is safe.
+            publishPhase("SB-020", "Создание параметров библиотеки sing-box");
             SetupOptions setup = new SetupOptions();
             setup.setBasePath(base.getAbsolutePath());
             setup.setWorkingPath(work.getAbsolutePath());
             setup.setTempPath(cache.getAbsolutePath());
             setup.setLogMaxLines(3000);
             setup.setDebug(false);
-            publishState("connecting", "Запуск libbox.setup");
+            publishPhase("SB-030", "Вызов libbox.setup");
             Libbox.setup(setup);
             libboxSetupComplete = true;
-            publishState("connecting", "Библиотека sing-box готова");
+            publishPhase("SB-040", "Библиотека sing-box готова");
         }
     }
 
@@ -167,15 +172,16 @@ public class SingBoxVpnService extends VpnService {
             base.mkdirs(); work.mkdirs(); cache.mkdirs();
 
             ensureLibboxSetup(base, work, cache);
-            publishState("connecting", "Запуск сетевого движка sing-box");
+            publishPhase("SB-050", "Подготовка CommandServer");
             ClassLoader libboxLoader = CommandServer.class.getClassLoader();
             PlatformInterface platform = (PlatformInterface) Proxy.newProxyInstance(
                     libboxLoader, new Class<?>[]{PlatformInterface.class}, platformHandler());
             CommandServerHandler handler = (CommandServerHandler) Proxy.newProxyInstance(
                     libboxLoader, new Class<?>[]{CommandServerHandler.class}, defaultHandler());
             commandServer = new CommandServer(handler, platform);
+            publishPhase("SB-060", "Запуск CommandServer");
             commandServer.start();
-            publishState("connecting", "Применение профиля и создание VPN-интерфейса");
+            publishPhase("SB-070", "Проверка профиля и запуск VPN-интерфейса");
             commandServer.startOrReloadService(config, new OverrideOptions());
             if (stopping) {
                 closeCommandServer();
@@ -187,9 +193,13 @@ public class SingBoxVpnService extends VpnService {
             NotificationManager manager = getSystemService(NotificationManager.class);
             if (manager != null) manager.notify(48, buildNotification("VPN подключён"));
         } catch (Throwable error) {
-            Throwable cause = error.getCause() == null ? error : error.getCause();
-            Log.e(TAG, "sing-box startup failed", cause);
-            fail(cause.getMessage() == null ? cause.toString() : cause.getMessage());
+            Throwable cause = error;
+            while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+            String detail = "SB-ERR at " + startupPhaseCode + " · "
+                    + cause.getClass().getSimpleName() + ": "
+                    + (cause.getMessage() == null ? cause.toString() : cause.getMessage());
+            Log.e(TAG, "sing-box startup failed at " + startupPhaseCode, cause);
+            fail(detail);
         }
     }
 
@@ -228,7 +238,7 @@ public class SingBoxVpnService extends VpnService {
     }
 
     private int openTun(TunOptions options) throws Exception {
-        publishState("connecting", "Чтение параметров TUN от libbox");
+        publishPhase("SB-080", "Чтение параметров TUN от libbox");
         if (prepare(this) != null) throw new IllegalStateException("Системное разрешение VPN не выдано.");
         if (options == null) throw new IllegalStateException("libbox не передал параметры TUN.");
         Builder builder = new Builder().setSession("Live-TG-Proxy · sing-box").setMtu(options.getMTU());
@@ -254,7 +264,7 @@ public class SingBoxVpnService extends VpnService {
                 catch (Exception e) { Log.w(TAG, "App package unavailable: " + packageName, e); }
             }
         }
-        publishState("connecting", "Создание Android VPN-интерфейса");
+        publishPhase("SB-090", "Создание Android VPN-интерфейса");
         tun = builder.establish();
         if (tun == null) throw new IllegalStateException("Android не создал VPN-интерфейс.");
         // Android shows the VPN icon as soon as the TUN is established. Publish that state
