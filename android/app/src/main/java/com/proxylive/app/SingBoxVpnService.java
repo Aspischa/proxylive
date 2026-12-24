@@ -19,7 +19,11 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
+import io.nekohasekai.libbox.CommandServer;
+import io.nekohasekai.libbox.CommandServerHandler;
 import io.nekohasekai.libbox.Libbox;
+import io.nekohasekai.libbox.OverrideOptions;
+import io.nekohasekai.libbox.PlatformInterface;
 import io.nekohasekai.libbox.SetupOptions;
 
 import java.io.File;
@@ -66,7 +70,7 @@ public class SingBoxVpnService extends VpnService {
         }
     };
     private ParcelFileDescriptor tun;
-    private Object commandServer;
+    private volatile CommandServer commandServer;
     private List<String> allowedPackages = Collections.emptyList();
     private volatile boolean stopping;
 
@@ -160,17 +164,15 @@ public class SingBoxVpnService extends VpnService {
 
             ensureLibboxSetup(base, work, cache);
             publishState("connecting", "Запуск сетевого движка sing-box");
-            Class<?> platformType = Class.forName("io.nekohasekai.libbox.PlatformInterface");
-            Object platform = Proxy.newProxyInstance(platformType.getClassLoader(), new Class<?>[]{platformType}, platformHandler());
-            Class<?> handlerType = Class.forName("io.nekohasekai.libbox.CommandServerHandler");
-            Object handler = Proxy.newProxyInstance(handlerType.getClassLoader(), new Class<?>[]{handlerType}, defaultHandler());
-            commandServer = findLibboxFunction("newCommandServer", 2).invoke(null, handler, platform);
-            if (commandServer == null) throw new IllegalStateException("libbox не создал CommandServer");
-            invoke(commandServer, "start");
+            ClassLoader libboxLoader = CommandServer.class.getClassLoader();
+            PlatformInterface platform = (PlatformInterface) Proxy.newProxyInstance(
+                    libboxLoader, new Class<?>[]{PlatformInterface.class}, platformHandler());
+            CommandServerHandler handler = (CommandServerHandler) Proxy.newProxyInstance(
+                    libboxLoader, new Class<?>[]{CommandServerHandler.class}, defaultHandler());
+            commandServer = new CommandServer(handler, platform);
+            commandServer.start();
             publishState("connecting", "Применение профиля и создание VPN-интерфейса");
-            Class<?> overrideType = Class.forName("io.nekohasekai.libbox.OverrideOptions");
-            Object overrides = construct(overrideType);
-            invokeMatching(commandServer, "startOrReloadService", config, overrides);
+            commandServer.startOrReloadService(config, new OverrideOptions());
             if (stopping) {
                 closeCommandServer();
                 return;
@@ -424,39 +426,6 @@ public class SingBoxVpnService extends VpnService {
         } catch (Exception e) { Log.w(TAG, "Unable to set " + methodName, e); }
     }
 
-    private Method findLibboxFunction(String name, int parameterCount) throws Exception {
-        String[] owners = {"io.nekohasekai.libbox.Libbox", "io.nekohasekai.libbox.LibboxKt"};
-        for (String owner : owners) {
-            try { return findMethod(Class.forName(owner), name, parameterCount); }
-            catch (ClassNotFoundException | NoSuchMethodException ignored) { }
-        }
-        throw new NoSuchMethodException("libbox function " + name + " not found");
-    }
-
-    private Method findMethod(Class<?> type, String name, int parameterCount) throws NoSuchMethodException {
-        for (Method method : type.getMethods()) {
-            if (method.getName().equals(name) && method.getParameterCount() == parameterCount) return method;
-            if (method.getName().equalsIgnoreCase(name) && method.getParameterCount() == parameterCount) return method;
-        }
-        throw new NoSuchMethodException(type.getName() + "." + name);
-    }
-
-    private void invokeMatching(Object target, String name, Object first, Object second) throws Exception {
-        for (Method method : target.getClass().getMethods()) {
-            if (method.getName().equals(name) && method.getParameterCount() == 2
-                    && method.getParameterTypes()[0].isAssignableFrom(first.getClass())
-                    && method.getParameterTypes()[1].isAssignableFrom(second.getClass())) {
-                method.invoke(target, first, second);
-                return;
-            }
-        }
-        throw new NoSuchMethodException(target.getClass().getName() + "." + name);
-    }
-
-    private Object invoke(Object target, String name) throws Exception {
-        return target.getClass().getMethod(name).invoke(target);
-    }
-
     private Object defaultValue(Class<?> type) {
         if (!type.isPrimitive()) return null;
         if (type == boolean.class) return false;
@@ -504,12 +473,12 @@ public class SingBoxVpnService extends VpnService {
         stopSelf();
     }
 
-    private void closeCommandServer() throws Exception {
-        Object server = commandServer;
+    private void closeCommandServer() {
+        CommandServer server = commandServer;
         commandServer = null;
         if (server == null) return;
-        try { invoke(server, "goClose"); }
-        catch (NoSuchMethodException e) { invoke(server, "close"); }
+        try { server.close(); }
+        catch (Exception e) { Log.w(TAG, "Failed to close sing-box CommandServer", e); }
     }
 
     private void fail(String message) {
