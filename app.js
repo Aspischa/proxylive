@@ -854,7 +854,7 @@ function buildSingBoxConfig(outbound, includedPackages = []) {
   return {
     log: { level: 'warn' },
     dns: { servers: [{ type: 'tls', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' }], final: 'remote-dns' },
-    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 9000, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
+    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
     outbounds: [outbound, { type: 'direct', tag: 'direct' }],
     route: { auto_detect_interface: true, final: 'proxy' }
   };
@@ -1012,7 +1012,7 @@ async function connectCatalogNode(nodeId) {
       if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог запустить этот профиль');
       if (engineStatus.state === 'disconnected') throw new Error(engineStatus.error || 'Android остановил VPN-службу. Проверьте системное разрешение VPN и попробуйте ещё раз.');
     }
-    if (engineStatus.state !== 'connected') throw new Error(engineStatus.error || 'VPN-интерфейс не запустился за 45 секунд. Проверьте, что устройство не подключено к другому VPN.');
+    if (engineStatus.state !== 'connected') throw new Error(`VPN не запустился за 45 секунд. Этап: ${engineStatus.error || 'создание VPN-интерфейса'}. Отключите другие VPN и повторите попытку.`);
     // Check once more so immediate libbox errors after TUN creation are shown to the user.
     await new Promise(resolve => setTimeout(resolve, 1000));
     engineStatus = await singBoxVpn.status();

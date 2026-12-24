@@ -127,6 +127,7 @@ public class SingBoxVpnService extends VpnService {
             File cache = getCacheDir();
             base.mkdirs(); work.mkdirs(); cache.mkdirs();
 
+            publishState("connecting", "Подготовка библиотеки sing-box");
             Class<?> setupType = Class.forName("io.nekohasekai.libbox.SetupOptions");
             Object setup = construct(setupType, base.getAbsolutePath(), work.getAbsolutePath(), cache.getAbsolutePath());
             setIfPresent(setup, "setBasePath", base.getAbsolutePath());
@@ -134,6 +135,7 @@ public class SingBoxVpnService extends VpnService {
             setIfPresent(setup, "setTempPath", cache.getAbsolutePath());
             findLibboxFunction("setup", 1).invoke(null, setup);
 
+            publishState("connecting", "Запуск сетевого движка sing-box");
             Class<?> platformType = Class.forName("io.nekohasekai.libbox.PlatformInterface");
             Object platform = Proxy.newProxyInstance(platformType.getClassLoader(), new Class<?>[]{platformType}, platformHandler());
             Class<?> handlerType = Class.forName("io.nekohasekai.libbox.CommandServerHandler");
@@ -141,6 +143,7 @@ public class SingBoxVpnService extends VpnService {
             commandServer = findLibboxFunction("newCommandServer", 2).invoke(null, handler, platform);
             if (commandServer == null) throw new IllegalStateException("libbox не создал CommandServer");
             invoke(commandServer, "start");
+            publishState("connecting", "Применение профиля и создание VPN-интерфейса");
             Class<?> overrideType = Class.forName("io.nekohasekai.libbox.OverrideOptions");
             Object overrides = construct(overrideType);
             invokeMatching(commandServer, "startOrReloadService", config, overrides);
@@ -196,7 +199,7 @@ public class SingBoxVpnService extends VpnService {
 
     private int openTun(Object options) throws Exception {
         if (prepare(this) != null) throw new IllegalStateException("Системное разрешение VPN не выдано.");
-        Builder builder = new Builder().setSession("Live-TG-Proxy · sing-box").setMtu(number(options, "getMtu", 9000));
+        Builder builder = new Builder().setSession("Live-TG-Proxy · sing-box").setMtu(number(options, "getMtu", 1500));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false);
         addPrefixes(builder, list(options, "getInet4Address"), true);
         addPrefixes(builder, list(options, "getInet6Address"), true);

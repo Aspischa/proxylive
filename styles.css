@@ -37,3 +37,30 @@ body.has-wallpaper .stat-card,body.has-wallpaper .panel{background:rgba(16,19,29
 /* Plain-language, in-app getting-started guide */
 .guide-notice,.guide-warning{display:flex;gap:11px;align-items:flex-start;padding:14px 16px;border:1px solid #39324f;background:#191725;border-radius:10px;margin-bottom:12px;color:#c4b6ff}.guide-notice>span{font-size:16px}.guide-notice strong,.guide-warning strong{font-size:11px}.guide-notice p,.guide-warning p{margin:5px 0 0;color:#9b97ae;font-size:10px;line-height:1.6}.guide-steps{display:grid;gap:10px}.guide-step{display:flex;gap:14px;align-items:flex-start;padding:17px}.guide-number{width:28px;height:28px;flex:none;display:grid;place-items:center;border-radius:9px;background:#28233d;color:#b8a6ff;font:700 13px var(--display)}.guide-step h2{margin:2px 0 6px;font:650 14px var(--display)}.guide-step p{margin:0 0 7px;color:#8c92a4;font-size:10px;line-height:1.65}.guide-step .link-button{padding:3px 0;font-size:10px}.guide-warning{display:block;margin-top:12px;border-color:#493a27;background:#211d17;color:#e1bb7c}.guide-warning p{color:#b5a27e}
 @media(max-width:720px){.guide-step{padding:14px;gap:10px}.guide-step p{font-size:9px}.guide-number{width:25px;height:25px}}
+
+/* Android/WebView safe areas and compact phone layout. */
+@media(max-width:720px){
+  body{font-size:13px}
+  .sidebar{height:calc(62px + env(safe-area-inset-top));padding-top:calc(8px + env(safe-area-inset-top))}
+  .main-area{margin-top:calc(62px + env(safe-area-inset-top));padding:0 14px calc(82px + env(safe-area-inset-bottom))}
+  .view{padding-top:19px}
+  .welcome-row{margin-bottom:15px}
+  .welcome-row h1{font-size:24px;line-height:1.2}
+  .lead{font-size:10px}
+  .status-banner{min-height:164px;padding:17px 14px;gap:13px}
+  .status-title{font-size:15px}
+  .connect-button{margin-left:0;min-width:0;min-height:40px;padding:10px 14px}
+  .stats-grid{gap:8px;margin-top:10px}
+  .stat-card{min-height:108px;padding:10px}
+  .panel{padding:13px}
+  .nav-list{height:calc(58px + env(safe-area-inset-bottom));padding:3px 3px env(safe-area-inset-bottom)}
+  .nav-item{height:49px}
+  .toast{left:50%;bottom:calc(68px + env(safe-area-inset-bottom));width:min(380px,calc(100vw - 28px));max-height:26vh;overflow:auto;padding:9px 12px;font-size:12px;line-height:1.35;align-items:flex-start;z-index:60}
+  .toast>span:first-child{flex:none;padding-top:1px}
+  .toast>span:last-child{min-width:0;overflow-wrap:anywhere}
+}
+@media(max-width:380px){
+  .main-area{padding-left:11px;padding-right:11px}
+  .welcome-row h1{font-size:22px}
+  .stat-card{padding:9px}
+}
