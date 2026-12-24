@@ -28,7 +28,7 @@ function renderServers() {
   if (serverCards) serverCards.innerHTML = sorted.map(server => `
     <article class="server-card ${server.id === selectedId ? 'selected' : ''} ${server.generated ? 'custom-profile' : ''}" data-server="${escapeAttr(server.id)}">
       <div class="server-card-top"><span class="server-flag">${server.flag || '🌐'}</span><div><div class="server-card-name">${escapeHtml(server.name)}</div><div class="server-card-country">${escapeHtml(server.country || 'Пользовательский сервер')}</div></div><span class="server-card-ping">◉ &nbsp;${Number.isFinite(server.ping) ? `${server.ping} мс` : '—'}</span></div>
-      <div class="server-card-bottom"><span><i class="online-dot"></i> ${server.custom ? 'Добавлен вами' : 'Демо-локация'}</span><button class="card-select" data-select="${escapeAttr(server.id)}">${server.id === selectedId ? 'Выбран ✓' : 'Выбрать'}</button></div>
+      <div class="server-card-bottom"><span><i class="online-dot"></i> ${server.custom ? 'Добавлен вами' : 'Локация'}</span><div class="server-card-actions"><button class="card-select" data-select="${escapeAttr(server.id)}">${server.id === selectedId ? 'Выбран ✓' : 'Выбрать'}</button><button class="card-route" data-route="${escapeAttr(server.id)}">Маршрутизация ↗</button></div></div>
     </article>`).join('');
   const count = String(servers.length).padStart(2, '0');
   $('#serverCount').textContent = count;
@@ -48,6 +48,10 @@ function renderServers() {
     el.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); choose(); } });
   });
   document.querySelectorAll('[data-select]').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); selectServer(button.dataset.select); showView('overview'); }));
+  document.querySelectorAll('[data-route]').forEach(button => button.addEventListener('click', event => {
+    event.stopPropagation();
+    openRoutingForServer(button.dataset.route);
+  }));
 }
 function escapeHtml(value) { return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char])); }
 function escapeAttr(value) { return escapeHtml(value).replace(/`/g, '&#96;'); }
@@ -131,6 +135,12 @@ function parseProxyLink(raw) {
 
 renderServers();
 $('#connectButton').addEventListener('click', () => {
+  if (nativeVpn) {
+    if (routeVpnActive) { disconnectNativeVpn(); return; }
+    if (vpnProfiles[selectedId] && currentRouteApps().length) connectNativeVpn(selectedId);
+    else openRoutingForServer(selectedId);
+    return;
+  }
   if (isConnected) return disconnect();
   const server = selected();
   if (server.custom) {
@@ -483,21 +493,22 @@ $('#deleteWireguardProfile').addEventListener('click', async () => {
     showToast('WireGuard-профиль удалён');
   } catch (error) { showToast(error?.message || 'Не удалось удалить профиль'); }
 });
-$('#routeConnectButton').addEventListener('click', async () => {
-  if (!nativeVpn) { showToast('WireGuard VPN доступен только в Android APK'); return; }
-  if (routeVpnActive) {
-    try {
-      await nativeVpn.disconnect();
-      routeVpnActive = false;
-      renderRouteProfileState();
-      showToast('WireGuard отключён; интернет идёт напрямую');
-    } catch (error) { showToast(error?.message || 'Не удалось отключить VPN'); }
-    return;
+function openRoutingForServer(id) {
+  if (servers.some(server => server.id === id)) {
+    selectedId = id;
+    localStorage.setItem('proxylive-selected', id);
+    renderServers();
   }
-  const profileId = currentRouteServer();
-  const includedApplications = currentRouteApps();
-  if (!vpnProfiles[profileId]) { showToast('Сначала импортируйте .conf для выбранной локации'); return; }
-  if (!includedApplications.length) { showToast('Отметьте приложения, которые должны идти через VPN'); return; }
+  showView('routing');
+  $('#routeServer').value = servers.some(server => server.id === id) ? id : selectedId;
+  renderRouteProfileState();
+  renderInstalledApps();
+}
+async function connectNativeVpn(profileId) {
+  if (!nativeVpn) { showToast('WireGuard VPN доступен только в Android APK'); return; }
+  if (!vpnProfiles[profileId]) { openRoutingForServer(profileId); showToast('Сначала импортируйте .conf для этой локации'); return; }
+  const includedApplications = appSelections[profileId] || [];
+  if (!includedApplications.length) { openRoutingForServer(profileId); showToast('Отметьте приложения, которые должны идти через VPN'); return; }
   $('#routeConnectButton').disabled = true;
   $('#routeStateTitle').textContent = 'Подключаем WireGuard…';
   $('#routeStateDescription').textContent = 'Android может запросить системное разрешение на VPN.';
@@ -505,12 +516,38 @@ $('#routeConnectButton').addEventListener('click', async () => {
     await nativeVpn.connect({ profileId, includedApplications });
     routeVpnActive = true;
     renderRouteProfileState();
+    $('#statusKicker').textContent = 'WIREGUARD VPN АКТИВЕН';
+    $('#statusTitle').textContent = `VPN · ${servers.find(server => server.id === profileId)?.name || 'Подключено'}`;
+    $('#statusSub').textContent = `Через VPN идут выбранные приложения (${includedApplications.length}). Остальные — напрямую.`;
+    $('#statusOrb').classList.add('connected');
+    $('#connectText').textContent = 'Отключить';
+    $('#connectButton').classList.add('is-connected');
     showToast(`VPN подключён · ${includedApplications.length} приложений`);
   } catch (error) {
     routeVpnActive = false;
     renderRouteProfileState();
     showToast(error?.message || 'Не удалось подключить WireGuard');
   } finally { $('#routeConnectButton').disabled = false; }
+}
+async function disconnectNativeVpn() {
+  if (!nativeVpn) return;
+  try {
+    await nativeVpn.disconnect();
+    routeVpnActive = false;
+    renderRouteProfileState();
+    $('#statusKicker').textContent = 'СОЕДИНЕНИЕ НЕ АКТИВНО';
+    $('#statusTitle').textContent = 'Готовы подключиться?';
+    $('#statusSub').textContent = 'Выберите сервер и оставайтесь на связи.';
+    $('#statusOrb').classList.remove('connected');
+    $('#connectText').textContent = 'Подключить';
+    $('#connectButton').classList.remove('is-connected');
+    showToast('WireGuard отключён; трафик приложений идёт напрямую');
+  } catch (error) { showToast(error?.message || 'Не удалось отключить VPN'); }
+}
+$('#routeConnectButton').addEventListener('click', async () => {
+  if (!nativeVpn) { showToast('WireGuard VPN доступен только в Android APK'); return; }
+  if (routeVpnActive) return disconnectNativeVpn();
+  return connectNativeVpn(currentRouteServer());
 });
 refreshWireGuardProfiles();
 refreshInstalledApps();
