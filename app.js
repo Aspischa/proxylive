@@ -13,6 +13,8 @@ let isConnecting = false;
 let sortFast = true;
 let traffic = 0;
 let toastTimer;
+let currentView = 'overview';
+let navigationDepth = 0;
 const $ = selector => document.querySelector(selector);
 const selected = () => servers.find(server => server.id === selectedId) || servers[0];
 
@@ -64,7 +66,16 @@ function selectServer(id) {
   renderServers();
   showToast(`Выбран сервер: ${selected().name}`);
 }
-function showView(name) {
+function showView(name, options = {}) {
+  if (!document.getElementById(`${name}View`)) name = 'overview';
+  if (name !== currentView && options.pushHistory !== false) {
+    try {
+      const nextIndex = navigationDepth + 1;
+      history.pushState({ proxyliveView: name, proxyliveIndex: nextIndex }, '', `${location.pathname}${location.search}#${name}`);
+      navigationDepth = nextIndex;
+    } catch {}
+  }
+  currentView = name;
   document.querySelectorAll('.view').forEach(view => {
     const active = view.id === `${name}View`;
     view.classList.toggle('active', active);
@@ -73,6 +84,8 @@ function showView(name) {
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
   const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', routing: 'Маршрутизация', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
+  $('#backButton').classList.toggle('visible', name !== 'overview');
+  $('#backButton').setAttribute('aria-hidden', String(name === 'overview'));
   if (name === 'catalog') openCatalog();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -155,6 +168,15 @@ $('#connectButton').addEventListener('click', () => {
     return;
   }
   connect();
+});
+try { history.replaceState({ proxyliveView: 'overview', proxyliveIndex: 0 }, '', `${location.pathname}${location.search}${location.hash}`); } catch {}
+window.addEventListener('popstate', event => {
+  navigationDepth = Math.max(0, Number(event.state?.proxyliveIndex) || 0);
+  showView(event.state?.proxyliveView || 'overview', { pushHistory: false });
+});
+$('#backButton').addEventListener('click', () => {
+  if (navigationDepth > 0) history.back();
+  else showView('overview', { pushHistory: false });
 });
 document.querySelectorAll('.nav-item').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 document.querySelectorAll('[data-goto]').forEach(button => button.addEventListener('click', () => showView(button.dataset.goto)));
