@@ -859,9 +859,18 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
   const proxyGroup = candidates.length > 1
     ? { type: 'urltest', tag: 'proxy', outbounds: candidates.map(outbound => outbound.tag), url: 'https://www.gstatic.com/generate_204', interval: '20s', tolerance: 80, idle_timeout: '90s', interrupt_exist_connections: true }
     : { ...candidates[0], tag: 'proxy' };
+  const bootstrapDomains = [...new Set(['www.gstatic.com', ...candidates.map(outbound => String(outbound.server || '').toLowerCase())])]
+    .filter(host => host && !(/^[0-9.]+$/.test(host) && host.split('.').length === 4) && !host.includes(':'));
   return {
     log: { level: 'warn' },
-    dns: { servers: [{ type: 'tls', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' }], final: 'remote-dns' },
+    dns: {
+      servers: [
+        { type: 'tls', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' },
+        { type: 'tls', tag: 'bootstrap-dns', server: '1.1.1.1', detour: 'direct' }
+      ],
+      rules: bootstrapDomains.length ? [{ domain: bootstrapDomains, action: 'route', server: 'bootstrap-dns' }] : [],
+      final: 'remote-dns'
+    },
     inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
     outbounds: candidates.length > 1
       ? [...candidates, { type: 'direct', tag: 'direct' }, proxyGroup]
