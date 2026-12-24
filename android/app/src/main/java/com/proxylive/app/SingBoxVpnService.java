@@ -19,6 +19,9 @@ import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
+import io.nekohasekai.libbox.Libbox;
+import io.nekohasekai.libbox.SetupOptions;
+
 import java.io.File;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
@@ -30,6 +33,7 @@ import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /** Android VPN host for sing-box/libbox. Reflection keeps this bridge tolerant of generated gomobile API details. */
 public class SingBoxVpnService extends VpnService {
@@ -40,6 +44,8 @@ public class SingBoxVpnService extends VpnService {
     public static final String EXTRA_PACKAGES = "includedApplications";
     private static final String TAG = "LiveTGProxySingBox";
     private static final String CHANNEL_ID = "singbox-vpn";
+    private static final Object LIBBOX_SETUP_LOCK = new Object();
+    private static volatile boolean libboxSetupComplete;
     public static final String ACTION_STATUS = "com.proxylive.app.SINGBOX_STATUS";
     public static final String STATUS_PREFS = "singbox_runtime_status";
     public static final String STATUS_STATE = "state";
@@ -119,6 +125,31 @@ public class SingBoxVpnService extends VpnService {
         return START_STICKY;
     }
 
+    private void ensureLibboxSetup(File base, File work, File cache) throws Exception {
+        if (libboxSetupComplete) return;
+        synchronized (LIBBOX_SETUP_LOCK) {
+            if (libboxSetupComplete) return;
+            publishState("connecting", "Инициализация локали библиотеки sing-box");
+            try {
+                Libbox.setLocale(Locale.getDefault().toLanguageTag().replace('-', '_'));
+            } catch (Exception localeError) {
+                // Locale affects messages only; an unsupported device locale must not block VPN startup.
+                Log.w(TAG, "Unsupported libbox locale; using the built-in fallback", localeError);
+            }
+            publishState("connecting", "Создание параметров библиотеки sing-box");
+            SetupOptions setup = new SetupOptions();
+            setup.setBasePath(base.getAbsolutePath());
+            setup.setWorkingPath(work.getAbsolutePath());
+            setup.setTempPath(cache.getAbsolutePath());
+            setup.setLogMaxLines(3000);
+            setup.setDebug(false);
+            publishState("connecting", "Запуск libbox.setup");
+            Libbox.setup(setup);
+            libboxSetupComplete = true;
+            publishState("connecting", "Библиотека sing-box готова");
+        }
+    }
+
     private void startCore(String config) {
         try {
             File base = getFilesDir();
@@ -127,14 +158,7 @@ public class SingBoxVpnService extends VpnService {
             File cache = getCacheDir();
             base.mkdirs(); work.mkdirs(); cache.mkdirs();
 
-            publishState("connecting", "Подготовка библиотеки sing-box");
-            Class<?> setupType = Class.forName("io.nekohasekai.libbox.SetupOptions");
-            Object setup = construct(setupType, base.getAbsolutePath(), work.getAbsolutePath(), cache.getAbsolutePath());
-            setIfPresent(setup, "setBasePath", base.getAbsolutePath());
-            setIfPresent(setup, "setWorkingPath", work.getAbsolutePath());
-            setIfPresent(setup, "setTempPath", cache.getAbsolutePath());
-            findLibboxFunction("setup", 1).invoke(null, setup);
-
+            ensureLibboxSetup(base, work, cache);
             publishState("connecting", "Запуск сетевого движка sing-box");
             Class<?> platformType = Class.forName("io.nekohasekai.libbox.PlatformInterface");
             Object platform = Proxy.newProxyInstance(platformType.getClassLoader(), new Class<?>[]{platformType}, platformHandler());
