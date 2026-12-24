@@ -945,11 +945,12 @@ async function connectCatalogNode(nodeId) {
   }
 }
 async function probeCatalogNodes(force = false) {
-  if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) return { checked: 0, removed: 0, skipped: catalogNodes.length, unavailable: true };
+  if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) return { checked: 0, removed: 0, skipped: catalogNodes.length, pending: 0, unavailable: true };
   const now = Date.now();
   if (!force && now - catalogLastProbeAt < 20 * 60 * 1000) return { checked: 0, removed: 0, skipped: 0 };
-  const candidates = catalogNodes.filter(node => node.host && node.port).sort((a, b) => Date.parse(a.checkedAt || 0) - Date.parse(b.checkedAt || 0)).slice(0, 100);
-  if (!candidates.length) return { checked: 0, removed: 0, skipped: 0, udpSkipped: 0 };
+  const allCandidates = catalogNodes.filter(node => node.host && node.port).sort((a, b) => Date.parse(a.checkedAt || 0) - Date.parse(b.checkedAt || 0));
+  const candidates = allCandidates.slice(0, 100);
+  if (!candidates.length) return { checked: 0, removed: 0, skipped: 0, udpSkipped: 0, pending: 0 };
   $('#catalogNodeTitle').textContent = `Проверяем доступность · ${candidates.length}`;
   const results = [];
   for (let offset = 0; offset < candidates.length; offset += 100) {
@@ -975,7 +976,8 @@ async function probeCatalogNodes(force = false) {
   try { localStorage.setItem('live-tg-github-last-probe', String(now)); } catch {}
   persistCatalog();
   renderCatalog();
-  return { checked: results.length, removed, skipped: Math.max(0, catalogNodes.length - candidates.length), udpSkipped: results.filter(result => result.status === 'udp-unknown').length };
+  const udpSkipped = results.filter(result => result.status === 'udp-unknown').length;
+  return { checked: results.length - udpSkipped, removed, skipped: Math.max(0, catalogNodes.length - allCandidates.length), udpSkipped, pending: Math.max(0, allCandidates.length - candidates.length) };
 }
 async function refreshCatalog(force = true, onlySourceId = null) {
   if (catalogRefreshPromise) return catalogRefreshPromise;
@@ -1030,7 +1032,7 @@ async function refreshCatalog(force = true, onlySourceId = null) {
       persistCatalog();
       renderCatalog();
     }
-    let probe = { checked: 0, removed: 0, skipped: catalogNodes.length };
+    let probe = { checked: 0, removed: 0, skipped: catalogNodes.length, pending: 0 };
     try { probe = await probeCatalogNodes(true); }
     catch (error) { console.warn('Could not probe catalog nodes', error); }
     $('#refreshCatalog').disabled = false;
@@ -1041,12 +1043,31 @@ async function refreshCatalog(force = true, onlySourceId = null) {
     else if (probe.checked) parts.push(`проверено TCP-портов: ${probe.checked}`);
     if (probe.removed) parts.push(`нет ответа дважды — удалены: ${probe.removed}`);
     if (probe.udpSkipped) parts.push(`UDP без handshake-пробы: ${probe.udpSkipped}`);
-    if (!probe.unavailable && probe.skipped) parts.push(`не проверено: ${probe.skipped}`);
+    if (probe.pending) parts.push(`осталось проверить пинг: ${probe.pending}`);
+    if (!probe.unavailable && probe.skipped) parts.push(`без адреса/порта: ${probe.skipped}`);
     showToast(parts.join(' · '));
   })();
   return catalogRefreshPromise;
 }
 $('#refreshCatalog').addEventListener('click', () => refreshCatalog(true));
+$('#probeCatalog').addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = 'Проверяем пинг…';
+  try {
+    const result = await probeCatalogNodes(true);
+    if (result.unavailable) {
+      showToast('Проверка пинга узлов доступна в Android-приложении');
+      return;
+    }
+    const parts = [`TCP-проверено: ${result.checked}`, `без ответа удалено: ${result.removed}`];
+    if (result.udpSkipped) parts.push(`UDP пропущено: ${result.udpSkipped}`);
+    if (result.pending) parts.push(`осталось проверить: ${result.pending}`);
+    if (result.skipped) parts.push(`без адреса/порта: ${result.skipped}`);
+    showToast(parts.join(' · '));
+  } catch (error) { showToast(error?.message || 'Не удалось обновить пинг'); }
+  finally { button.disabled = false; button.innerHTML = '<span>◉</span> Обновить пинг'; }
+});
 $('#catalogProtocolFilter').addEventListener('change', renderCatalog);
 $('#catalogSearch').addEventListener('input', renderCatalog);
 $('#subscriptionFile').addEventListener('change', async event => {
