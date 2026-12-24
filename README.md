@@ -26,4 +26,4 @@ Open the local or preview URL. The Android project is in `android/`; build a deb
 
 ## Android APK
 
-The `Build Android APK` GitHub Actions workflow creates an installable debug APK artifact on pushes to the active branch. To publish a GitHub Release, push a version tag such as `v1.2.3`; after a successful build the workflow creates the release and attaches `Live-TG-Proxy-v1.2.3-debug.apk`. The APK is debug-signed for direct installation/testing and is not a Play Store production-signed build. Manual workflow runs and normal branch pushes do not publish a release.
+The `Build Android APK` GitHub Actions workflow builds an installable debug APK on pushes to the active branch and on manual runs. After every successful build it also creates a uniquely numbered GitHub Release (`build-<run number>`) with `Live-TG-Proxy-build-<run number>-debug.apk` attached. The APK is debug-signed for direct installation/testing and is not a Play Store production-signed build.
