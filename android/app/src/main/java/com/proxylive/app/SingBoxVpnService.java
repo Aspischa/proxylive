@@ -24,7 +24,11 @@ import io.nekohasekai.libbox.CommandServerHandler;
 import io.nekohasekai.libbox.Libbox;
 import io.nekohasekai.libbox.OverrideOptions;
 import io.nekohasekai.libbox.PlatformInterface;
+import io.nekohasekai.libbox.RoutePrefix;
+import io.nekohasekai.libbox.RoutePrefixIterator;
 import io.nekohasekai.libbox.SetupOptions;
+import io.nekohasekai.libbox.StringIterator;
+import io.nekohasekai.libbox.TunOptions;
 
 import java.io.File;
 import java.net.InetAddress;
@@ -200,7 +204,7 @@ public class SingBoxVpnService extends VpnService {
                 if (args != null && args.length > 0 && args[0] instanceof Number) protect(((Number) args[0]).intValue());
                 return null;
             }
-            if (name.equals("openTun")) return openTun(args == null || args.length == 0 ? null : args[0]);
+            if (name.equals("openTun")) return openTun(args == null || args.length == 0 ? null : (TunOptions) args[0]);
             if (name.equals("startDefaultInterfaceMonitor") || name.equals("closeDefaultInterfaceMonitor")
                     || name.equals("clearDNSCache") || name.equals("startNeighborMonitor")
                     || name.equals("closeNeighborMonitor") || name.equals("registerMyInterface")) return null;
@@ -223,18 +227,26 @@ public class SingBoxVpnService extends VpnService {
         };
     }
 
-    private int openTun(Object options) throws Exception {
+    private int openTun(TunOptions options) throws Exception {
+        publishState("connecting", "Чтение параметров TUN от libbox");
         if (prepare(this) != null) throw new IllegalStateException("Системное разрешение VPN не выдано.");
-        Builder builder = new Builder().setSession("Live-TG-Proxy · sing-box").setMtu(number(options, "getMtu", 1500));
+        if (options == null) throw new IllegalStateException("libbox не передал параметры TUN.");
+        Builder builder = new Builder().setSession("Live-TG-Proxy · sing-box").setMtu(options.getMTU());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false);
-        addPrefixes(builder, list(options, "getInet4Address"), true);
-        addPrefixes(builder, list(options, "getInet6Address"), true);
-        for (Object dns : list(options, "getDnsServerAddress")) builder.addDnsServer(String.valueOf(dns));
-        List<?> v4Routes = list(options, "getInet4RouteRange");
-        List<?> v6Routes = list(options, "getInet6RouteRange");
-        for (Object route : v4Routes) addPrefix(builder, route, false);
-        for (Object route : v6Routes) addPrefix(builder, route, false);
-        if (bool(options, "getAutoRoute", true)) {
+        List<RoutePrefix> v4Addresses = collectPrefixes(options.getInet4Address());
+        List<RoutePrefix> v6Addresses = collectPrefixes(options.getInet6Address());
+        if (v4Addresses.isEmpty() && v6Addresses.isEmpty()) {
+            throw new IllegalStateException("libbox передал TUN без IP-адресов; интерфейс Android не создан.");
+        }
+        addPrefixes(builder, v4Addresses, true);
+        addPrefixes(builder, v6Addresses, true);
+        StringIterator dnsServers = options.getDNSServerAddress();
+        while (dnsServers != null && dnsServers.hasNext()) builder.addDnsServer(dnsServers.next());
+        List<RoutePrefix> v4Routes = collectPrefixes(options.getInet4RouteRange());
+        List<RoutePrefix> v6Routes = collectPrefixes(options.getInet6RouteRange());
+        addPrefixes(builder, v4Routes, false);
+        addPrefixes(builder, v6Routes, false);
+        if (options.getAutoRoute()) {
             if (v4Routes.isEmpty()) builder.addRoute("0.0.0.0", 0);
             if (v6Routes.isEmpty()) builder.addRoute("::", 0);
             for (String packageName : allowedPackages) {
@@ -242,6 +254,7 @@ public class SingBoxVpnService extends VpnService {
                 catch (Exception e) { Log.w(TAG, "App package unavailable: " + packageName, e); }
             }
         }
+        publishState("connecting", "Создание Android VPN-интерфейса");
         tun = builder.establish();
         if (tun == null) throw new IllegalStateException("Android не создал VPN-интерфейс.");
         // Android shows the VPN icon as soon as the TUN is established. Publish that state
@@ -353,21 +366,25 @@ public class SingBoxVpnService extends VpnService {
         return item;
     }
 
-    private void addPrefixes(Builder builder, List<?> prefixes, boolean address) throws Exception {
-        for (Object value : prefixes) addPrefix(builder, value, address);
-    }
-
-    private void addPrefix(Builder builder, Object value, boolean address) throws Exception {
-        String host = string(value, "getAddress", "");
-        int prefix = number(value, "getPrefix", -1);
-        if (!host.isEmpty() && prefix >= 0) {
-            if (address) builder.addAddress(host, prefix); else builder.addRoute(host, prefix);
+    private List<RoutePrefix> collectPrefixes(RoutePrefixIterator iterator) {
+        List<RoutePrefix> prefixes = new ArrayList<>();
+        while (iterator != null && iterator.hasNext()) {
+            RoutePrefix prefix = iterator.next();
+            if (prefix == null) throw new IllegalStateException("libbox вернул пустой CIDR-параметр TUN");
+            prefixes.add(prefix);
         }
+        return prefixes;
     }
 
-    private List<?> list(Object target, String getter) {
-        Object result = call(target, getter);
-        return result instanceof List ? (List<?>) result : Collections.emptyList();
+    private void addPrefixes(Builder builder, List<RoutePrefix> prefixes, boolean address) {
+        for (RoutePrefix prefix : prefixes) {
+            String host = prefix.getAddress();
+            int bits = prefix.getPrefix();
+            if (host == null || host.isEmpty() || bits < 0) {
+                throw new IllegalStateException("Некорректный CIDR-параметр TUN от libbox");
+            }
+            if (address) builder.addAddress(host, bits); else builder.addRoute(host, bits);
+        }
     }
 
     private int number(Object target, String getter, int fallback) {
@@ -387,7 +404,7 @@ public class SingBoxVpnService extends VpnService {
 
     private Object call(Object target, String name) {
         if (target == null) return null;
-        try { return target.getClass().getMethod(name).invoke(target); }
+        try { return findNoArgMethod(target.getClass(), name).invoke(target); }
         catch (Exception ignored) { return null; }
     }
 
