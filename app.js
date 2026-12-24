@@ -429,23 +429,42 @@ function renderInstalledApps() {
     $('#appSelectionCount').textContent = 'Приложения не найдены';
     return;
   }
-  const selectedApps = new Set(currentRouteApps());
-  container.innerHTML = installedApps.map(app => `
-    <label class="installed-app"><input type="checkbox" data-app-package="${escapeAttr(app.packageName)}" ${selectedApps.has(app.packageName) ? 'checked' : ''}><span class="app-letter">${escapeHtml((app.label || '?').trim().slice(0,1).toUpperCase())}</span><span class="app-meta"><strong>${escapeHtml(app.label)}</strong><small>${escapeHtml(app.packageName)}</small></span><span class="app-checkmark">✓</span></label>`).join('');
+  const savedSelection = currentRouteApps();
+  const selectedApps = new Set(Array.isArray(savedSelection) ? savedSelection : []);
+  const query = ($('#appSearch')?.value || '').trim().toLocaleLowerCase('ru');
+  const filteredApps = installedApps.filter(app => !query || `${app.label} ${app.packageName}`.toLocaleLowerCase('ru').includes(query));
+  if (!filteredApps.length) {
+    container.innerHTML = `<div class="apps-empty">${query ? 'Ничего не найдено. Проверьте запрос.' : 'Приложения не найдены.'}</div>`;
+    updateAppSelectionCount();
+    return;
+  }
+  const previousScrollTop = container.scrollTop;
+  container.innerHTML = filteredApps.map(app => {
+    const iconData = typeof app.iconData === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(app.iconData) ? app.iconData : '';
+    return `<label class="installed-app"><input type="checkbox" data-app-package="${escapeAttr(app.packageName)}" ${selectedApps.has(app.packageName) ? 'checked' : ''}><span class="app-icon-wrap"><span class="app-letter">${escapeHtml((app.label || '?').trim().slice(0,1).toUpperCase())}</span>${iconData ? `<img class="app-icon" src="${iconData}" alt="" loading="lazy">` : ''}</span><span class="app-meta"><strong>${escapeHtml(app.label)}</strong><small>${escapeHtml(app.packageName)}</small></span><span class="app-checkmark">✓</span></label>`;
+  }).join('');
+  container.scrollTop = previousScrollTop;
   container.querySelectorAll('[data-app-package]').forEach(input => input.addEventListener('change', () => {
-    const chosen = new Set(currentRouteApps());
+    const oldScrollTop = container.scrollTop;
+    const pageY = window.scrollY;
+    const saved = currentRouteApps();
+    const chosen = new Set(Array.isArray(saved) ? saved : []);
     if (input.checked) chosen.add(input.dataset.appPackage); else chosen.delete(input.dataset.appPackage);
     appSelections[currentRouteServer()] = [...chosen];
     persistAppSelections();
     updateAppSelectionCount();
     renderRouteProfileState();
+    requestAnimationFrame(() => { container.scrollTop = oldScrollTop; window.scrollTo(window.scrollX, pageY); });
   }));
   updateAppSelectionCount();
 }
 function updateAppSelectionCount() {
   const count = currentRouteApps().length;
   $('#appSelectionCount').textContent = `${count} выбрано из ${installedApps.length}`;
-  $('#selectAllApps').textContent = count === installedApps.length ? 'Снять выбор' : 'Выбрать все';
+  const query = ($('#appSearch')?.value || '').trim().toLocaleLowerCase('ru');
+  const visible = installedApps.filter(app => !query || `${app.label} ${app.packageName}`.toLocaleLowerCase('ru').includes(query));
+  const allVisibleSelected = visible.length > 0 && visible.every(app => currentRouteApps().includes(app.packageName));
+  $('#selectAllApps').textContent = allVisibleSelected ? 'Снять выбор' : 'Выбрать все';
 }
 async function refreshWireGuardProfiles() {
   if (!nativeVpn) { renderRouteServers(); return; }
@@ -482,10 +501,24 @@ $('#routeServer').addEventListener('change', () => { renderRouteProfileState(); 
 $('#refreshApps').addEventListener('click', refreshInstalledApps);
 $('#selectAllApps').addEventListener('click', () => {
   if (!nativeVpn || !installedApps.length) return;
-  appSelections[currentRouteServer()] = currentRouteApps().length === installedApps.length ? [] : installedApps.map(app => app.packageName);
+  const selected = new Set(currentRouteApps());
+  const query = ($('#appSearch')?.value || '').trim().toLocaleLowerCase('ru');
+  const visiblePackages = installedApps
+    .filter(app => !query || `${app.label} ${app.packageName}`.toLocaleLowerCase('ru').includes(query))
+    .map(app => app.packageName);
+  const allVisibleSelected = visiblePackages.length > 0 && visiblePackages.every(packageName => selected.has(packageName));
+  for (const packageName of visiblePackages) {
+    if (allVisibleSelected) selected.delete(packageName); else selected.add(packageName);
+  }
+  appSelections[currentRouteServer()] = [...selected];
   persistAppSelections();
   renderInstalledApps();
   renderRouteProfileState();
+});
+$('#appSearch').addEventListener('input', () => {
+  const list = $('#installedApps');
+  if (list) list.scrollTop = 0;
+  renderInstalledApps();
 });
 $('#wireguardFile').addEventListener('change', async event => {
   const file = event.target.files?.[0];
@@ -614,6 +647,33 @@ let catalogSourceStatus = (() => {
 let catalogRefreshPromise = null;
 let singBoxConnectInFlight = false;
 let catalogLastProbeAt = Number(localStorage.getItem('live-tg-github-last-probe') || 0);
+const COUNTRY_ALIASES = {
+  FI: ['finland', 'suomi', 'финляндия', 'финляндии'], SE: ['sweden', 'швеция', 'швеции'],
+  NO: ['norway', 'норвегия', 'норвегии'], DK: ['denmark', 'дания'], IS: ['iceland', 'исландия'],
+  DE: ['germany', 'deutschland', 'германия', 'германии'], NL: ['netherlands', 'holland', 'нидерланды', 'голландия'],
+  FR: ['france', 'франция'], GB: ['uk', 'united kingdom', 'britain', 'англия', 'великобритания'],
+  IE: ['ireland', 'ирландия'], ES: ['spain', 'испания'], PT: ['portugal', 'португалия'],
+  IT: ['italy', 'италия'], CH: ['switzerland', 'швейцария'], AT: ['austria', 'австрия'],
+  PL: ['poland', 'польша'], CZ: ['czech', 'чехия'], RO: ['romania', 'румыния'],
+  TR: ['turkey', 'turkiye', 'турция'], RU: ['russia', 'россия'], UA: ['ukraine', 'украина'],
+  US: ['united states', 'america', 'сша', 'соединённые штаты'], CA: ['canada', 'канада'],
+  BR: ['brazil', 'бразилия'], MX: ['mexico', 'мексика'], JP: ['japan', 'япония'],
+  KR: ['korea', 'южная корея'], SG: ['singapore', 'сингапур'], HK: ['hong kong', 'гонконг'],
+  TW: ['taiwan', 'тайвань'], IN: ['india', 'индия'], AU: ['australia', 'австралия'],
+  AE: ['uae', 'united arab emirates', 'оаэ', 'дубай'], IL: ['israel', 'израиль']
+};
+function detectCountry(text) {
+  const normalized = String(text || '').toLowerCase();
+  for (const [code, aliases] of Object.entries(COUNTRY_ALIASES)) {
+    if (new RegExp(`(?:^|[\\s|_-])${code}(?:[\\s|_.-]|$)`, 'i').test(text)) return code;
+    if (aliases.some(alias => new RegExp(`(?:^|[^\\p{L}\\p{N}])${alias.replace(/ /g, '\\\\s+')}(?:$|[^\\p{L}\\p{N}])`, 'u').test(normalized))) return code;
+  }
+  return '';
+}
+function countryFlag(code) {
+  if (!/^[A-Z]{2}$/.test(String(code || '').toUpperCase())) return '🌐';
+  return [...String(code).toUpperCase()].map(letter => String.fromCodePoint(127397 + letter.charCodeAt(0))).join('');
+}
 function decodeBase64Text(value) {
   try {
     const normalized = value.replace(/\s/g, '').replace(/-/g, '+').replace(/_/g, '/');
@@ -650,8 +710,7 @@ function parseProxyUri(line, sourceUrl) {
     }
   } catch { return null; }
   if (!host || host.length > 253) return null;
-  const countryMatch = `${name} ${host}`.match(/(?:^|[\s|_-])(FI|NL|SE|DE|US|GB|FR|JP|HK|SG|CA|CH|TR|PL|RU|AT|IT|ES)(?:[\s|_\-.]|$)/i);
-  const country = countryMatch ? countryMatch[1].toUpperCase() : '';
+  const country = detectCountry(`${name} ${host}`);
   const cleanName = name.replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 100);
   return { id: `${protocol}:${stableNodeProfileId(raw)}`, protocol: protocol === 'hysteria2' ? 'hy2' : protocol, host, port, name: cleanName || `${protocol.toUpperCase()} · ${host}`, country, sourceUrl, uri: raw };
 }
@@ -881,7 +940,13 @@ function renderCatalog() {
   for (const node of catalogNodes) {
     if (!node.outbound && node.uri) { try { node.outbound = proxyUriToOutbound(node.uri); } catch {} }
   }
-  const sorted = [...catalogNodes].sort((a, b) => (a.country || 'ZZ').localeCompare(b.country || 'ZZ') || a.name.localeCompare(b.name));
+  const sorted = [...catalogNodes].sort((a, b) => {
+    const aReachable = a.availability === 'reachable';
+    const bReachable = b.availability === 'reachable';
+    if (aReachable !== bReachable) return aReachable ? -1 : 1;
+    if (aReachable && bReachable && Number(a.latencyMs || 0) !== Number(b.latencyMs || 0)) return Number(a.latencyMs || 0) - Number(b.latencyMs || 0);
+    return (a.country || 'ZZ').localeCompare(b.country || 'ZZ') || a.name.localeCompare(b.name, 'ru');
+  });
   $('#catalogNodeTitle').textContent = `Найденные узлы · ${sorted.length}`;
   const latest = Object.values(catalogSourceStatus).map(item => item.updatedAt).filter(Boolean).sort().at(-1);
   $('#catalogUpdatedAt').textContent = latest ? `Обновлено ${new Date(latest).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Ещё не обновлялись';
@@ -889,7 +954,7 @@ function renderCatalog() {
   const query = $('#catalogSearch').value.trim().toLowerCase();
   const shown = sorted.filter(node => (protocol === 'all' || node.protocol === protocol) && (!query || `${node.name} ${node.country} ${node.host}`.toLowerCase().includes(query))).slice(0, 500);
   $('#catalogNodesList').innerHTML = shown.length ? shown.map(node => `
-    <article class="catalog-node"><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из источников.'}</div>`;
+    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из источников.'}</div>`;
   document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
     const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
     if (node) copyText(node.uri || JSON.stringify(node.outbound, null, 2));
@@ -940,14 +1005,20 @@ async function connectCatalogNode(nodeId) {
     await singBoxVpn.connect({ id, includedApplications });
     startRequested = true;
     let engineStatus = { state: 'connecting' };
-    for (let attempt = 0; attempt < 40; attempt++) {
+    for (let attempt = 0; attempt < 90; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 500));
       engineStatus = await singBoxVpn.status();
       if (engineStatus.state === 'connected') break;
       if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог запустить этот профиль');
-      if (engineStatus.state === 'disconnected') throw new Error('Android остановил VPN-службу. Проверьте системное разрешение VPN и повторите попытку.');
+      if (engineStatus.state === 'disconnected') throw new Error(engineStatus.error || 'Android остановил VPN-службу. Проверьте системное разрешение VPN и попробуйте ещё раз.');
     }
-    if (engineStatus.state !== 'connected') throw new Error(engineStatus.error || 'Время запуска VPN истекло. Узел может быть недоступен или профиль некорректен.');
+    if (engineStatus.state !== 'connected') throw new Error(engineStatus.error || 'VPN-интерфейс не запустился за 45 секунд. Проверьте, что устройство не подключено к другому VPN.');
+    // Check once more so immediate libbox errors after TUN creation are shown to the user.
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    engineStatus = await singBoxVpn.status();
+    if (engineStatus.state === 'error' || engineStatus.state === 'disconnected') {
+      throw new Error(engineStatus.error || 'VPN-служба завершилась сразу после запуска. Узел или его профиль может быть несовместим.');
+    }
     activeVpnEngine = 'singbox';
     routeVpnActive = true;
     renderRouteProfileState();

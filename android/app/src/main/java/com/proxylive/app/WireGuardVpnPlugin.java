@@ -4,6 +4,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.net.VpnService;
 import android.os.Build;
 import android.util.Base64;
@@ -29,11 +32,14 @@ import org.json.JSONArray;
 import org.json.JSONException;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,13 +95,25 @@ public class WireGuardVpnPlugin extends Plugin {
                 resolved = pm.queryIntentActivities(launcher, 0);
             }
             List<JSObject> apps = new ArrayList<>();
+            Set<String> seenPackages = new HashSet<>();
             String ownPackage = getContext().getPackageName();
             for (ResolveInfo info : resolved) {
                 String packageName = info.activityInfo == null ? null : info.activityInfo.packageName;
-                if (packageName == null || packageName.equals(ownPackage)) continue;
+                if (packageName == null || packageName.equals(ownPackage) || !seenPackages.add(packageName)) continue;
                 JSObject item = new JSObject();
                 item.put("packageName", packageName);
                 item.put("label", info.loadLabel(pm).toString());
+                try {
+                    Drawable icon = info.loadIcon(pm);
+                    Bitmap bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888);
+                    Canvas canvas = new Canvas(bitmap);
+                    icon.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+                    icon.draw(canvas);
+                    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes);
+                    bitmap.recycle();
+                    item.put("iconData", "data:image/png;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP));
+                } catch (Exception ignored) { }
                 apps.add(item);
             }
             Collections.sort(apps, Comparator.comparing(a -> a.optString("label").toLowerCase(Locale.ROOT)));

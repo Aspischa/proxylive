@@ -39,6 +39,17 @@ import java.util.concurrent.Future;
 @CapacitorPlugin(name = "SingBoxVpn")
 public class SingBoxVpnPlugin extends Plugin {
     private static final String PREFS = "live_tg_proxy_singbox_profiles";
+    public static volatile String runtimeState = "disconnected";
+    public static volatile String runtimeError = "";
+    public static volatile long runtimeUpdatedAt = 0L;
+    public static void updateRuntimeStatus(String state, String error, long updatedAt) {
+        if (updatedAt >= runtimeUpdatedAt) {
+            runtimeState = state == null ? "disconnected" : state;
+            runtimeError = error == null ? "" : error;
+            runtimeUpdatedAt = updatedAt;
+        }
+    }
+
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
     private final ExecutorService probeExecutor = Executors.newFixedThreadPool(4);
 
@@ -350,11 +361,16 @@ public class SingBoxVpnPlugin extends Plugin {
         JSObject result = new JSObject();
         SharedPreferences runtime = getContext().getSharedPreferences(
                 SingBoxVpnService.STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS);
-        String state = runtime.getString(SingBoxVpnService.STATUS_STATE, "disconnected");
-        String error = runtime.getString(SingBoxVpnService.STATUS_ERROR, "");
-        long updatedAt = runtime.getLong(SingBoxVpnService.STATUS_UPDATED_AT, 0L);
+        long diskUpdatedAt = runtime.getLong(SingBoxVpnService.STATUS_UPDATED_AT, 0L);
+        if (diskUpdatedAt > runtimeUpdatedAt) {
+            updateRuntimeStatus(runtime.getString(SingBoxVpnService.STATUS_STATE, "disconnected"),
+                    runtime.getString(SingBoxVpnService.STATUS_ERROR, ""), diskUpdatedAt);
+        }
+        String state = runtimeState;
+        String error = runtimeError;
+        long updatedAt = runtimeUpdatedAt;
         if (("connected".equals(state) && System.currentTimeMillis() - updatedAt > 15000)
-                || ("connecting".equals(state) && System.currentTimeMillis() - updatedAt > 30000)) {
+                || ("connecting".equals(state) && System.currentTimeMillis() - updatedAt > 60000)) {
             state = "disconnected";
             error = "VPN-служба остановилась; нажмите подключение ещё раз.";
         }

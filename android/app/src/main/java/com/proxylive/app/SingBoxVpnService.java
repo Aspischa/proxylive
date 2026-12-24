@@ -40,6 +40,7 @@ public class SingBoxVpnService extends VpnService {
     public static final String EXTRA_PACKAGES = "includedApplications";
     private static final String TAG = "LiveTGProxySingBox";
     private static final String CHANNEL_ID = "singbox-vpn";
+    public static final String ACTION_STATUS = "com.proxylive.app.SINGBOX_STATUS";
     public static final String STATUS_PREFS = "singbox_runtime_status";
     public static final String STATUS_STATE = "state";
     public static final String STATUS_ERROR = "error";
@@ -53,6 +54,7 @@ public class SingBoxVpnService extends VpnService {
             if ("connected".equals(state)) {
                 getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS)
                         .edit().putLong(STATUS_UPDATED_AT, System.currentTimeMillis()).apply();
+                broadcastState();
                 mainHandler.postDelayed(this, 5000);
             }
         }
@@ -76,6 +78,16 @@ public class SingBoxVpnService extends VpnService {
                 .putString(STATUS_ERROR, lastError)
                 .putLong(STATUS_UPDATED_AT, System.currentTimeMillis())
                 .commit();
+        broadcastState();
+    }
+
+    private void broadcastState() {
+        Intent update = new Intent(ACTION_STATUS)
+                .setPackage(getPackageName())
+                .putExtra(STATUS_STATE, state)
+                .putExtra(STATUS_ERROR, lastError)
+                .putExtra(STATUS_UPDATED_AT, System.currentTimeMillis());
+        sendBroadcast(update);
     }
 
     @Override
@@ -203,6 +215,13 @@ public class SingBoxVpnService extends VpnService {
         }
         tun = builder.establish();
         if (tun == null) throw new IllegalStateException("Android не создал VPN-интерфейс.");
+        // Android shows the VPN icon as soon as the TUN is established. Publish that state
+        // immediately instead of waiting for all libbox startup callbacks to return.
+        publishState("connected", "");
+        mainHandler.removeCallbacks(heartbeat);
+        mainHandler.postDelayed(heartbeat, 5000);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.notify(48, buildNotification("VPN-интерфейс запущен"));
         return tun.getFd();
     }
 
