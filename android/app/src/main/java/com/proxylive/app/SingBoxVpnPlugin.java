@@ -74,11 +74,11 @@ public class SingBoxVpnPlugin extends Plugin {
                         continue;
                     }
                     if (status < 200 || status >= 300) throw new IllegalStateException("Сервер подписки ответил HTTP " + status);
-                    if (connection.getContentLengthLong() > 4 * 1024 * 1024) throw new IllegalStateException("Подписка больше 4 МБ.");
+                    if (connection.getContentLengthLong() > 2_000_000) throw new IllegalStateException("Подписка больше 2 МБ.");
                     try (InputStream stream = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
                         byte[] buffer = new byte[8192]; int count;
                         while ((count = stream.read(buffer)) != -1) {
-                            if (output.size() + count > 4 * 1024 * 1024) throw new IllegalStateException("Подписка больше 4 МБ.");
+                            if (output.size() + count > 2_000_000) throw new IllegalStateException("Подписка больше 2 МБ.");
                             output.write(buffer, 0, count);
                         }
                         JSObject result = new JSObject();
