@@ -595,17 +595,21 @@ const BUILTIN_SOURCE_URLS = new Set(BUILTIN_GITHUB_SOURCES.map(source => source.
 let catalogSources = (() => {
   try {
     const custom = JSON.parse(localStorage.getItem('live-tg-github-sources') || '[]');
-    return [...BUILTIN_GITHUB_SOURCES, ...custom.filter(item => item && item.url && !BUILTIN_GITHUB_SOURCES.some(b => b.url === item.url))];
+    const safeCustom = Array.isArray(custom) ? custom.filter(item => item && typeof item.url === 'string' && item.url.startsWith('https://') && !BUILTIN_GITHUB_SOURCES.some(b => b.url === item.url)) : [];
+    return [...BUILTIN_GITHUB_SOURCES, ...safeCustom];
   } catch { return [...BUILTIN_GITHUB_SOURCES]; }
 })();
 let catalogNodes = (() => {
   try { return JSON.parse(localStorage.getItem('live-tg-github-nodes') || '[]'); } catch { return []; }
 })();
 // Don't leave credentials from user-added feeds/files in plaintext WebView storage.
-catalogNodes = catalogNodes.filter(node => BUILTIN_SOURCE_URLS.has(node.sourceUrl));
+catalogNodes = (Array.isArray(catalogNodes) ? catalogNodes : []).filter(node => node && typeof node === 'object' && BUILTIN_SOURCE_URLS.has(node.sourceUrl) && typeof node.id === 'string' && typeof node.protocol === 'string' && typeof node.name === 'string' && typeof node.host === 'string').slice(0, 3000);
 try { localStorage.setItem('live-tg-github-nodes', JSON.stringify(catalogNodes)); } catch {}
 let catalogSourceStatus = (() => {
-  try { return JSON.parse(localStorage.getItem('live-tg-github-status') || '{}'); } catch { return {}; }
+  try {
+    const status = JSON.parse(localStorage.getItem('live-tg-github-status') || '{}');
+    return status && typeof status === 'object' && !Array.isArray(status) ? status : {};
+  } catch { return {}; }
 })();
 let catalogRefreshPromise = null;
 let catalogLastProbeAt = Number(localStorage.getItem('live-tg-github-last-probe') || 0);
@@ -1108,7 +1112,11 @@ $('#addCatalogSourceForm').addEventListener('submit', event => {
   refreshCatalog(true);
 });
 function openCatalog() {
-  renderCatalog();
-  refreshCatalog(false);
+  // Keep navigation lightweight: network downloads and endpoint probes run only after
+  // the user explicitly taps a catalog action, never just by opening this tab.
+  try { renderCatalog(); }
+  catch (error) {
+    console.error('Could not render the local catalog', error);
+    showToast('Не удалось показать каталог. Попробуйте очистить его список и открыть снова.');
+  }
 }
-renderCatalog();
