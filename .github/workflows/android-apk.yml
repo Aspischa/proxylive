@@ -61,7 +61,11 @@ jobs:
         run: |
           python3 - <<'PY'
           from pathlib import Path
-          lines = Path('android-build.log').read_text(errors='replace').splitlines()
+          log_path = Path('android-build.log')
+          if not log_path.exists():
+              print('No Gradle log (failure happened before the build step).')
+              raise SystemExit(0)
+          lines = log_path.read_text(errors='replace').splitlines()
           markers = ('What went wrong:', 'Execution failed for task', 'Could not ', 'A problem occurred', 'error:')
           starts = [i for i, line in enumerate(lines) if any(marker.lower() in line.lower() for marker in markers)]
           start = max(0, (starts[0] - 4) if starts else len(lines) - 80)
