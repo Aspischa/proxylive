@@ -352,11 +352,35 @@ public class SingBoxVpnService extends VpnService {
                 metadata.put("model", Build.MODEL);
                 setSetupOptionIfPresent(setup, "setPlatformMetadata", String.class, metadata.toString());
             } catch (Exception ignored) { }
+            publishPhase("SB-029", "Копирование встроенных rule-set белых списков");
+            copyBundledRuleSets(work);
             publishPhase("SB-030", "Вызов libbox.setup");
             Libbox.setup(setup);
             libboxSetupComplete = true;
             publishPhase("SB-040", "Библиотека sing-box готова");
         }
+    }
+
+    /** Copies bundled white-list rule-sets (assets/rule-sets/*.srs, refreshed
+     *  from GitHub at build time) into the libbox working directory so local
+     *  rule-sets resolve without any network download at VPN startup. Remote
+     *  initial downloads raced interface detection and failed SB-070 with
+     *  "no available network interface". */
+    private void copyBundledRuleSets(File work) {
+        String[] names = {"geoip-ru.srs", "geosite-category-ru.srs", "geosite-category-gov-ru.srs"};
+        File dir = new File(work, "rule-sets");
+        try {
+            if (!dir.isDirectory() && !dir.mkdirs()) return;
+            for (String name : names) {
+                File out = new File(dir, name);
+                try (java.io.InputStream in = getAssets().open("rule-sets/" + name);
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(out)) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                } catch (Throwable ignored) { }
+            }
+        } catch (Throwable ignored) { }
     }
 
     /** Tolerantly set an optional SetupOptions field via its generated setter (reflection keeps this bridge working across libbox binding revisions). */

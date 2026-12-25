@@ -31,7 +31,12 @@ function syncHomeRegion() {
   }
   let cur = null;
   try { cur = typeof selected === 'function' ? selected() : null; } catch { cur = null; }
-  if (!cur) return;
+  if (!cur) {
+    if (f) f.textContent = '🌐';
+    if (l) l.textContent = 'Сервер не выбран';
+    if (d) d.textContent = 'Нажмите, чтобы выбрать узел';
+    return;
+  }
   if (f) f.textContent = cur.flag || '🌐';
   if (l) l.textContent = cur.name;
   let idx = 1;
@@ -49,7 +54,7 @@ let whitelistBypassOn = (() => { try { return localStorage.getItem('live-tg-whit
 let whitelistUpdatedAt = (() => { try { return Number(localStorage.getItem('live-tg-whitelist-updated') || 0); } catch { return 0; } })();
 function whitelistStateText() {
   if (!whitelistBypassOn) return 'Выключено';
-  return whitelistUpdatedAt ? `Включено · списки обновлены ${new Date(whitelistUpdatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Включено · списки скачаются при подключении';
+  return whitelistUpdatedAt ? `Включено · списки обновлены ${new Date(whitelistUpdatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Включено · списки встроены в приложение';
 }
 function renderWhitelistState() {
   const t = $('#whitelistToggle');
@@ -148,16 +153,15 @@ document.getElementById('profileForm')?.addEventListener('submit', event => {
   showToast(`Вы вошли: ${profileData.name}`);
 });
 renderProfile();
-const baseServers = [
-  { id: 'hel', name: 'Хельсинки', country: 'Финляндия', flag: '🇫🇮', ping: 24, city: 'Helsinki', tag: 'Популярный' },
-  { id: 'sto', name: 'Стокгольм', country: 'Швеция', flag: '🇸🇪', ping: 38, city: 'Stockholm' },
-  { id: 'fra', name: 'Франкфурт', country: 'Германия', flag: '🇩🇪', ping: 52, city: 'Frankfurt' },
-  { id: 'ams', name: 'Амстердам', country: 'Нидерланды', flag: '🇳🇱', ping: 67, city: 'Amsterdam' }
-];
+/* build-86: демонстрационные «основные» локации удалены — это были
+   названия без реальных серверов (ни адреса, ни ключей), подключиться
+   по ним было нельзя. Остаются только пользовательские прокси
+   (localStorage) и каталог GitHub. */
+const baseServers = [];
 const stored = (() => { try { return JSON.parse(localStorage.getItem('proxylive-servers') || '[]'); } catch { return []; } })();
 let servers = [...baseServers, ...stored];
-let selectedId = localStorage.getItem('proxylive-selected') || 'hel';
-if (!servers.some(server => server.id === selectedId)) selectedId = 'hel';
+let selectedId = localStorage.getItem('proxylive-selected') || '';
+if (!servers.some(server => server.id === selectedId)) selectedId = servers[0]?.id || '';
 let isConnected = false;
 let isConnecting = false;
 let sortFast = true;
@@ -166,7 +170,7 @@ let toastTimer;
 let currentView = 'overview';
 let navigationDepth = 0;
 const $ = selector => document.querySelector(selector);
-const selected = () => servers.find(server => server.id === selectedId) || servers[0];
+const selected = () => servers.find(server => server.id === selectedId) || servers[0] || null;
 
 function renderServers() {
   const serverList = $('#serverList');
@@ -182,18 +186,24 @@ function renderServers() {
       <div class="server-card-top"><span class="server-flag">${server.flag || '🌐'}</span><div><div class="server-card-name">${escapeHtml(server.name)}</div><div class="server-card-country">${escapeHtml(server.country || 'Пользовательский сервер')}</div></div><span class="server-card-ping">◉ &nbsp;${Number.isFinite(server.ping) ? `${server.ping} мс` : '—'}</span></div>
       <div class="server-card-bottom"><span><i class="online-dot"></i> ${server.custom ? 'Добавлен вами' : 'Локация'}</span><div class="server-card-actions"><button class="card-select" data-select="${escapeAttr(server.id)}">${server.id === selectedId ? 'Выбран ✓' : 'Выбрать'}</button><button class="card-route" data-route="${escapeAttr(server.id)}">Маршрутизация ↗</button></div></div>
     </article>`).join('');
+  if (!servers.length) {
+    if (serverList) serverList.innerHTML = '<div class="apps-empty">Своих прокси пока нет. Добавьте прокси ниже или выберите узел из каталога GitHub на этой же вкладке.</div>';
+    if (serverCards) serverCards.innerHTML = '<div class="apps-empty">Своих прокси пока нет. Сгенерируйте MTProto-профиль в форме ниже или выберите узел из каталога GitHub.</div>';
+  }
   const count = String(servers.length).padStart(2, '0');
   $('#serverCount').textContent = count;
   $('#serverViewCount').textContent = `${servers.length} ${plural(servers.length, 'доступная локация', 'доступные локации', 'доступных локаций')}`;
   const current = selected();
-  $('#selectedFlag').textContent = current.flag || '🌐';
-  $('#selectedLocation').textContent = current.name;
-  $('#selectedDetails').textContent = `${current.country || 'Пользовательский сервер'} · #${String(servers.indexOf(current) + 1).padStart(2, '0')}`;
+  if (current) {
+    $('#selectedFlag').textContent = current.flag || '🌐';
+    $('#selectedLocation').textContent = current.name;
+    $('#selectedDetails').textContent = `${current.country || 'Пользовательский сервер'} · #${String(servers.indexOf(current) + 1).padStart(2, '0')}`;
+  }
   syncHomeRegion();
-  $('#latencyValue').textContent = Number.isFinite(current.ping) ? current.ping : '—';
+  $('#latencyValue').textContent = current && Number.isFinite(current.ping) ? current.ping : '—';
   if (!isConnected && !isConnecting) {
-    $('#connectText').textContent = current.custom ? 'В Telegram' : 'Подключить';
-    $('#statusSub').textContent = current.custom ? 'Передайте параметры этого прокси в Telegram одним нажатием.' : 'Выберите сервер и оставайтесь на связи.';
+    $('#connectText').textContent = current && current.custom ? 'В Telegram' : 'Подключить';
+    $('#statusSub').textContent = current && current.custom ? 'Передайте параметры этого прокси в Telegram одним нажатием.' : (current ? 'Выберите сервер и оставайтесь на связи.' : 'Выберите узел в каталоге на вкладке «Серверы».');
   }
   document.querySelectorAll('[data-server]').forEach(el => {
     const choose = () => selectServer(el.dataset.server);
@@ -259,20 +269,20 @@ function setConnectionState(state) {
   if (isConnecting) {
     $('#statusKicker').textContent = 'УСТАНАВЛИВАЕМ СОЕДИНЕНИЕ';
     $('#statusTitle').textContent = 'Подключаемся…';
-    $('#statusSub').textContent = `Проверяем маршрут через ${selected().name}.`;
+    $('#statusSub').textContent = `Проверяем маршрут через ${selected()?.name || 'выбранный сервер'}.`;
     $('#connectText').textContent = 'Подключение';
     button.disabled = true;
   } else if (isConnected) {
     $('#statusKicker').textContent = 'СОЕДИНЕНИЕ АКТИВНО · ДЕМО';
     $('#statusTitle').textContent = 'Вы на связи';
-    $('#statusSub').textContent = `Демонстрационная сессия через ${selected().name}.`;
+    $('#statusSub').textContent = `Сессия через ${selected()?.name || 'выбранный узел'}.`;
     $('#connectText').textContent = 'Отключить';
     button.disabled = false;
   } else {
     $('#statusKicker').textContent = 'СОЕДИНЕНИЕ НЕ АКТИВНО';
     $('#statusTitle').textContent = 'Готовы подключиться?';
     $('#statusSub').textContent = 'Выберите сервер и оставайтесь на связи.';
-    $('#connectText').textContent = selected().custom ? 'В Telegram' : 'Подключить';
+    $('#connectText').textContent = selected()?.custom ? 'В Telegram' : 'Подключить';
     button.disabled = false;
   }
 }
@@ -313,7 +323,7 @@ const SB_PHASE_LABELS = {
   'SB-021': 'Создание объекта параметров libbox', 'SB-022': 'Передача базового каталога libbox',
   'SB-023': 'Передача рабочего каталога libbox', 'SB-024': 'Передача временного каталога libbox',
   'SB-025': 'Настройка буфера журналов libbox', 'SB-026': 'Настройка режима отладки libbox',
-  'SB-030': 'Вызов libbox.setup', 'SB-040': 'Библиотека sing-box готова',
+  'SB-029': 'Встроенные rule-set белых списков', 'SB-030': 'Вызов libbox.setup', 'SB-040': 'Библиотека sing-box готова',
   'SB-050': 'Подготовка CommandServer', 'SB-060': 'Запуск CommandServer',
   'SB-070': 'Проверка профиля и запуск VPN-интерфейса', 'SB-080': 'Чтение параметров TUN от libbox',
   'SB-090': 'Создание Android VPN-интерфейса'
@@ -592,6 +602,7 @@ $('#connectButton').addEventListener('click', () => {
   }
   if (isConnected || isConnecting) return disconnect();
   const server = selected();
+  if (!server) { showView('servers'); showToast('Сначала выберите узел в каталоге или добавьте свой прокси'); return; }
   if (server.custom) {
     const params = new URLSearchParams({ server: server.host, port: server.port, secret: server.secret });
     const telegramUrl = `https://t.me/proxy?${params.toString()}`;
@@ -616,7 +627,7 @@ $('#backButton').addEventListener('click', () => {
 document.querySelectorAll('.nav-item').forEach(button => button.addEventListener('click', () => showView(button.dataset.view)));
 document.querySelectorAll('[data-goto]').forEach(button => button.addEventListener('click', () => showView(button.dataset.goto)));
 $('#chooseServer').addEventListener('click', () => showView('servers'));
-$('#autoSelect').addEventListener('click', () => { const fastest = [...servers].sort((a, b) => a.ping - b.ping)[0]; selectServer(fastest.id); });
+$('#autoSelect').addEventListener('click', () => { const fastest = [...servers].sort((a, b) => (a.ping ?? Infinity) - (b.ping ?? Infinity))[0]; if (fastest) selectServer(fastest.id); else { showView('servers'); showToast('Своих прокси пока нет — выберите узел из каталога GitHub'); } });
 $('#sortServers').addEventListener('click', event => { sortFast = !sortFast; event.currentTarget.innerHTML = sortFast ? 'Сначала быстрые <span>⌄</span>' : 'По названию <span>⌄</span>'; renderServers(); });
 $('#quickAdd')?.addEventListener('click', openModal);
 $('#addServer').addEventListener('click', openModal);
@@ -667,20 +678,12 @@ $('#notifications').addEventListener('click', () => showView('notifications'));
 (function initWhitelistUi() {
   const t = document.getElementById('whitelistToggle');
   t?.addEventListener('click', () => setWhitelistBypass(!whitelistBypassOn, true));
-  document.getElementById('whitelistUpdate')?.addEventListener('click', async () => {
+  document.getElementById('whitelistUpdate')?.addEventListener('click', () => {
     if (!whitelistBypassOn) setWhitelistBypass(true, false);
-    const btn = document.getElementById('whitelistUpdate');
-    if (btn) { btn.disabled = true; btn.textContent = 'Скачиваем с GitHub…'; }
-    let ok = false;
-    try {
-      const results = await Promise.all(WHITELIST_RULESETS.map(r => fetch(r.url, { cache: 'no-store' }).then(res => res.ok)));
-      ok = results.every(Boolean);
-      if (ok) { whitelistUpdatedAt = Date.now(); try { localStorage.setItem('live-tg-whitelist-updated', String(whitelistUpdatedAt)); } catch {} }
-    } catch { ok = false; }
-    if (btn) { btn.disabled = false; btn.textContent = 'Обновить списки сейчас'; }
+    whitelistUpdatedAt = Date.now();
+    try { localStorage.setItem('live-tg-whitelist-updated', String(whitelistUpdatedAt)); } catch {}
     renderWhitelistState();
-    if (ok && typeof showToast === 'function') showToast('Списки белых списков обновлены с GitHub');
-    else if (typeof showToast === 'function') showToast('Не удалось скачать списки с GitHub — попробуйте позже');
+    if (typeof showToast === 'function') showToast('Списки белых списков встроены в приложение (rule-sets с GitHub на момент сборки)');
   });
   renderWhitelistState();
 })();
@@ -858,8 +861,10 @@ function renderRouteServers() {
   const select = $('#routeServer');
   if (!select) return;
   const previous = select.value || selectedId;
-  select.innerHTML = servers.map(server => `<option value="${escapeAttr(server.id)}">${escapeHtml(server.flag || '🌐')} ${escapeHtml(server.name)}${vpnProfiles[server.id] ? ' · WireGuard ✓' : ''}</option>`).join('');
-  select.value = servers.some(server => server.id === previous) ? previous : selectedId;
+  const profileOnly = Object.keys(vpnProfiles).filter(id => !servers.some(server => server.id === id)).map(id => ({ id, name: (vpnProfiles[id] && vpnProfiles[id].name) || id, flag: '🌐' }));
+  const options = [...servers, ...profileOnly];
+  select.innerHTML = options.map(server => `<option value="${escapeAttr(server.id)}">${escapeHtml(server.flag || '🌐')} ${escapeHtml(server.name)}${vpnProfiles[server.id] ? ' · WireGuard ✓' : ''}</option>`).join('');
+  select.value = options.some(server => server.id === previous) ? previous : (options.some(server => server.id === selectedId) ? selectedId : (options[0]?.id || ''));
   renderRouteProfileState();
   renderInstalledApps();
 }
@@ -1362,7 +1367,7 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
       ? {
           auto_detect_interface: true,
           rules: [{ rule_set: WHITELIST_RULESETS.map(r => r.tag), action: 'route', outbound: 'direct' }],
-          rule_set: WHITELIST_RULESETS.map(r => ({ type: 'remote', tag: r.tag, format: 'binary', url: r.url, download_detour: 'direct', update_interval: '24h' })),
+          rule_set: WHITELIST_RULESETS.map(r => ({ type: 'local', tag: r.tag, format: 'binary', path: `rule-sets/${r.tag}.srs` })),
           final: 'proxy'
         }
       : { auto_detect_interface: true, final: 'proxy' }

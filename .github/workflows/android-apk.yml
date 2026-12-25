@@ -83,6 +83,14 @@ jobs:
           echo "RELEASE_STORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_ALIAS=proxylive-release" >> "$GITHUB_ENV"
+      - name: Refresh bundled white-list rule-sets from GitHub
+        run: |
+          mkdir -p android/app/src/main/assets/rule-sets
+          base=https://raw.githubusercontent.com
+          curl -fsSL --retry 3 -o android/app/src/main/assets/rule-sets/geoip-ru.srs "$base/SagerNet/sing-geoip/rule-set/geoip-ru.srs" || echo "geoip-ru.srs: keeping committed copy"
+          curl -fsSL --retry 3 -o android/app/src/main/assets/rule-sets/geosite-category-ru.srs "$base/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs" || echo "geosite-category-ru.srs: keeping committed copy"
+          curl -fsSL --retry 3 -o android/app/src/main/assets/rule-sets/geosite-category-gov-ru.srs "$base/SagerNet/sing-geosite/rule-set/geosite-category-gov-ru.srs" || echo "geosite-category-gov-ru.srs: keeping committed copy"
+          ls -la android/app/src/main/assets/rule-sets/
       - name: Build unsigned release APK (signed in next step)
         working-directory: android
         run: |
@@ -285,7 +293,7 @@ jobs:
 
             Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            Build 85: signing-block alignment fix. Forensic comparison with a ColorOS-proven APK (Quattro) showed build-tools apksigner inserts ~3000 zero bytes before the signing block (pre_block_zeros=2969) while the working APK has none (0); ColorOS computes the content digest without those zeros and rejects ours (Scheme v3 digest did not verify). Build 85 is signed by the project python signer (V1+V2+V3, minimal block right after the entries, no zeros/padding) and verified in CI. Includes the warm-up probe removal, catalog list polish and profile sheet from builds 83/84.
+            Build 86: white-list rule-sets are now bundled into the APK as local files (refreshed from GitHub SagerNet rule-sets at build time; committed copies as fallback) and copied into the libbox working directory at startup — remote initial downloads failed SB-070 with 'no available network interface'. Removed the four fake demo locations (names with no servers/keys); only real user proxies and the GitHub catalog remain, with graceful empty states. Signing unchanged from build 85 (python signer, no pre-block zeros).
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz
