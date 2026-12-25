@@ -69,13 +69,12 @@ jobs:
             exit 1
           fi
           test -f signing/proxylive-release.p12
-          # Gradle builds UNSIGNED here; the signing step below signs once
-          # via a small Java program on the newest apksig with SHA-256
-          # algorithms only. Why: apksig's default RSA_SHA512 in v2/v3 blocks
-          # is rejected by Android 15/16's native verifier in the apksig
-          # versions bundled with AGP 8.7 / build-tools 34 (SHA-512 digest
-          # mismatch), while MT Manager's older verifier rejects the newest
-          # apksigner's SHA-512 layout. SHA-256-only V1+V2+V3 passes both.
+          # Gradle builds UNSIGNED here; the next step signs once with CLI
+          # apksigner (V1+V2+V3). The release key is RSA-3072 on purpose:
+          # apksig digests RSA keys longer than 3072 bit with SHA-512
+          # (algorithm selection by key size), and SHA-512 v2/v3 blocks were
+          # rejected by Android 15/16's native verifier and by MT Manager.
+          # Keys up to 3072 bit get SHA-256 on every apksig version.
           # RELEASE_STORE_FILE is deliberately NOT exported (single pass).
           echo "RELEASE_STORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
@@ -85,121 +84,31 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew assembleRelease --stacktrace --console=plain 2>&1 | tee ../android-build.log
-      - name: Zipalign and sign APK (apksig, SHA-256 only)
+      - name: Zipalign and sign APK once (V1+V2+V3)
         run: |
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIG_JAR="$SDK_ROOT/build-tools/34.0.0/lib/apksigner.jar"
-          if [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$(find ~/.gradle -name 'apksig-*.jar' 2>/dev/null | sort -V | tail -n 1)"; fi
-          if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$(find "$SDK_ROOT/build-tools" -path '*/lib/apksigner.jar' 2>/dev/null | sort -V | tail -n 1)"; fi
-          echo "::notice title=apksig jar::$APKSIG_JAR"
-          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ] || [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
-            echo "::error title=Signing tools not found::apksig_jar=$APKSIG_JAR zipalign=$ZIPALIGN SDK=$SDK_ROOT"
-            exit 1
-          fi
-          echo "Signing with apksig jar: $APKSIG_JAR"
-          cat > /tmp/SignApk.java <<'JAVA'
-          import com.android.apksig.ApkSigner;
-          import java.io.File;
-          import java.io.FileInputStream;
-          import java.security.KeyStore;
-          import java.security.PrivateKey;
-          import java.security.cert.X509Certificate;
-          import java.util.Collections;
-
-          public class SignApk {
-              public static void main(String[] args) throws Exception {
-                  char[] password = System.getenv("RELEASE_STORE_PASSWORD").toCharArray();
-                  KeyStore keyStore = KeyStore.getInstance("PKCS12");
-                  try (FileInputStream in = new FileInputStream(args[0])) {
-                      keyStore.load(in, password);
-                  }
-                  PrivateKey key = (PrivateKey) keyStore.getKey(args[1], password);
-                  X509Certificate cert = (X509Certificate) keyStore.getCertificate(args[1]);
-                  ApkSigner.SignerConfig.Builder builder = new ApkSigner.SignerConfig.Builder(
-                          "signer", key, Collections.singletonList(cert));
-                  Object sha256SigAlg = null;
-                  for (String cn : new String[]{
-                          "com.android.apksig.SignatureAlgorithm",
-                "com.android.apksig.internal.apk.SignatureAlgorithm",
-                          "com.android.apksig.internal.sign.SignatureAlgorithm",
-                          "com.android.apksig.crypto.SignatureAlgorithm"}) {
-                      try {
-                          Class<?> c = Class.forName(cn);
-                          Object[] consts = c.getEnumConstants();
-                          if (consts == null) continue;
-                          for (Object o : consts) {
-                              if (o instanceof Enum) {
-                                  String en = ((Enum<?>) o).name();
-                                  if (en.equals("RSA_SHA256") || en.equals("RSA_PKCS1_V1_5_WITH_SHA256")) { sha256SigAlg = o; break; }
-                              }
-                          }
-                          if (sha256SigAlg == null) {
-                              for (Object o : consts) {
-                                  if (o instanceof Enum) {
-                                      String n = ((Enum<?>) o).name();
-                                      if (n.contains("RSA") && n.contains("SHA256") && !n.contains("PSS") && !n.contains("VERITY") && !n.contains("SHA512")) { sha256SigAlg = o; break; }
-                                  }
-                              }
-                          }
-                      } catch (Throwable ignored) { }
-                      if (sha256SigAlg != null) break;
-                  }
-                  if (sha256SigAlg == null) {
-                      System.out.println("::warning title=apksig algorithms fallback::RSA_SHA256 constant not found, using apksig defaults");
-                  }
-                  try {
-                      if (sha256SigAlg != null) {
-                          builder.getClass().getMethod("setSignatureAlgorithms", java.util.List.class)
-                              .invoke(builder, Collections.singletonList(sha256SigAlg));
-                      }
-                  } catch (ReflectiveOperationException e) {
-                      System.out.println("::warning title=apksig algorithms fallback::setSignatureAlgorithms unavailable: " + e.getCause());
-                  }
-                  try {
-                      Object sha256 = null;
-                      for (String cn : new String[]{
-                              "com.android.apksig.DigestAlgorithm",
-                              "com.android.apksig.internal.apk.v1.DigestAlgorithm"}) {
-                          try {
-                              Class<?> digestClass = Class.forName(cn);
-                              @SuppressWarnings({"unchecked", "rawtypes"})
-                              Object candidate = Enum.valueOf((Class) digestClass, "SHA256");
-                              sha256 = candidate;
-                              break;
-                          } catch (Throwable ignored) { }
-                      }
-                      if (sha256 != null) {
-                          builder.getClass().getMethod("setDigests", java.util.List.class)
-                              .invoke(builder, Collections.singletonList(sha256));
-                      } else {
-                          System.out.println("::warning title=apksig digests fallback::DigestAlgorithm.SHA256 not found");
-                      }
-                  } catch (ReflectiveOperationException e) {
-                      System.out.println("::warning title=apksig digests fallback::setDigests unavailable: " + e.getCause());
-                  }
-                  ApkSigner.SignerConfig signer = builder.build();
-                  new ApkSigner.Builder(Collections.singletonList(signer))
-                      .setInputApk(new File(args[2]))
-                      .setOutputApk(new File(args[3]))
-                      .setMinSdkVersion(24)
-                      .setV1SigningEnabled(true)
-                      .setV2SigningEnabled(true)
-                      .setV3SigningEnabled(true)
-                      .build()
-                      .sign();
-              }
-          }
-          JAVA
-          set -o pipefail
-          javac -cp "$APKSIG_JAR" -d /tmp/signapk-classes /tmp/SignApk.java 2>&1 | tee /tmp/javac.log || { echo "::error title=SignApk compile failed::$(tr '\n' '|' < /tmp/javac.log | cut -c1-400)"; exit 1; }
           UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          ALIGNED=android/app/build/outputs/apk/release/app-release-aligned.apk
           APK=android/app/build/outputs/apk/release/app-release.apk
           test -f "$UNSIGNED"
-          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$ALIGNED"
-          java -cp "/tmp/signapk-classes:$APKSIG_JAR" SignApk signing/proxylive-release.p12 proxylive-release "$ALIGNED" "$APK"
-          echo "Signed $APK with apksig (V1+V2+V3, RSA_SHA256 only)"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ] || [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
+            echo "::error title=Signing tools not found::apksigner=$APKSIGNER zipalign=$ZIPALIGN SDK=$SDK_ROOT"
+            exit 1
+          fi
+          echo "::notice title=apksigner::$APKSIGNER"
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$APK"
+          "$APKSIGNER" sign \
+            --ks signing/proxylive-release.p12 \
+            --ks-pass env:RELEASE_STORE_PASSWORD \
+            --key-pass env:RELEASE_KEY_PASSWORD \
+            --ks-key-alias proxylive-release \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$APK.signed" "$APK"
+          mv "$APK.signed" "$APK"
+          echo "Signed $APK once with V1+V2+V3 (RSA-3072 key, so apksig uses SHA-256)"
       - name: Verify APK signatures (V1+V2+V3)
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
