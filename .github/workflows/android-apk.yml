@@ -78,6 +78,29 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew assembleRelease --stacktrace --console=plain 2>&1 | tee ../android-build.log
+      - name: Add V1 signing (apksigner, same release key)
+        # AGP skips JAR (v1) signing for minSdk >= 24 even with
+        # enableV1Signing=true (verified in CI: v1=false while v2/v3=true).
+        # Re-sign explicitly with all three schemes using the same key.
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error title=apksigner not found::No executable apksigner under $SDK_ROOT/build-tools"
+            exit 1
+          fi
+          "$APKSIGNER" sign \
+            --ks signing/proxylive-release.p12 \
+            --ks-pass env:RELEASE_STORE_PASSWORD \
+            --key-pass env:RELEASE_KEY_PASSWORD \
+            --ks-key-alias proxylive-release \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$APK.signed" "$APK"
+          mv "$APK.signed" "$APK"
+          echo "Re-signed $APK with V1+V2+V3"
       - name: Verify APK signatures (V1+V2+V3)
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
