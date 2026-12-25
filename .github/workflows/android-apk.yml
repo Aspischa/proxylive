@@ -127,6 +127,13 @@ jobs:
           "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$APK" 2>&1 | tee apk-signatures-v1.txt || fail_verify "apksigner verify (minSdk 23) exited non-zero" apk-signatures-v1.txt
           grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures-v1.txt || fail_verify "v1 (JAR) signing not verified at minSdk 23" apk-signatures-v1.txt
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures-v1.txt || fail_verify "v2 signing not verified at minSdk 23" apk-signatures-v1.txt
+          # Alignment check: a misaligned APK can be rejected by the installer
+          # even with valid signatures (a common reason to re-sign manually).
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -n "$ZIPALIGN" ] && [ -x "$ZIPALIGN" ]; then
+            "$ZIPALIGN" -c -v 4 "$APK" >/dev/null || fail_verify "zipalign check (4) failed"
+            "$ZIPALIGN" -c -P 16 -v 4 "$APK" >/dev/null || echo "::warning title=APK not 16KB aligned::zipalign -P 16 check failed; native libraries may need 16KB alignment for Android 15+ 16KB-page devices"
+          fi
           echo "V1+V2+V3 signing verified for $APK"
       - name: Expose Gradle diagnostics
         if: failure()
