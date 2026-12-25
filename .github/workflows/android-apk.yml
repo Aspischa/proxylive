@@ -88,8 +88,8 @@ jobs:
       - name: Zipalign and sign APK (apksig, SHA-256 only)
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIG_JAR="$(find ~/.gradle -name 'apksig-*.jar' 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$SDK_ROOT/build-tools/34.0.0/lib/apksigner.jar"; fi
+          APKSIG_JAR="$SDK_ROOT/build-tools/34.0.0/lib/apksigner.jar"
+          if [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$(find ~/.gradle -name 'apksig-*.jar' 2>/dev/null | sort -V | tail -n 1)"; fi
           if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$(find "$SDK_ROOT/build-tools" -path '*/lib/apksigner.jar' 2>/dev/null | sort -V | tail -n 1)"; fi
           echo "::notice title=apksig jar::$APKSIG_JAR"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
