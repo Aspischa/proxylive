@@ -252,3 +252,38 @@ button.top-avatar{border:0;cursor:pointer;font:inherit;color:inherit}
 .badge-universal{background:#2a214b;color:#d6ccff;border:1px solid #7263c4}
 #homePingState{display:block;margin-top:8px;color:#a18eff;font-weight:600}
 .home-meta .link-button{margin-top:6px}
+
+
+/* build-90: анимация подключения и этапы на главном экране, вкладка «Лог»,
+   справка по OAuth в профиле */
+.home-hero.is-connecting #statusOrb{animation:orbRing 1.8s ease-out infinite}
+@keyframes orbRing{0%{box-shadow:0 0 0 0 rgba(139,124,248,.45)}100%{box-shadow:0 0 0 26px rgba(139,124,248,0)}}
+.connect-stages{margin-top:16px;text-align:left}
+.connect-progress{height:6px;border-radius:3px;background:#232735;overflow:hidden;margin-bottom:12px}
+.connect-progress span{display:block;height:100%;width:0;background:linear-gradient(90deg,#7263c4,#55d6a1);border-radius:3px;transition:width .5s ease}
+.connect-steps{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.connect-steps li{display:flex;align-items:center;gap:10px;color:#6f7589;font-size:12px}
+.connect-steps li .step-dot{width:20px;height:20px;flex:none;border-radius:50%;border:1px solid #333a4d;display:flex;align-items:center;justify-content:center;font-size:11px;color:#55d6a1}
+.connect-steps li.is-active{color:#d6ccff}
+.connect-steps li.is-active .step-dot{border-color:#7263c4;background:#2a214b;animation:stepPulse 1.2s ease-in-out infinite}
+.connect-steps li.is-done{color:#55d6a1}
+.connect-steps li.is-done .step-dot{border-color:#2f7d53;background:#17301f}
+@keyframes stepPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
+.log-panel{padding:18px}
+.log-actions{display:flex;gap:12px;flex-wrap:wrap}
+.log-legend{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.log-chip{border:1px solid #2b3044;background:#141824;color:#9aa1b5;border-radius:999px;padding:5px 11px;font-size:10px}
+.log-chip b{color:#a18eff}
+.log-list{max-height:62vh;overflow:auto;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;background:#0c0f17;border:1px solid #232735;border-radius:10px;padding:12px}
+.log-line{display:flex;gap:8px;padding:4px 2px;border-bottom:1px solid #171b28;color:#9aa1b5;align-items:baseline}
+.log-time{color:#5c6379;flex:none}
+.log-code{flex:none;color:#a18eff;font-weight:700}
+.log-text{word-break:break-word}
+.log-error .log-text{color:#ff9aa2}
+.log-error .log-code{color:#ff7b88}
+.log-ok .log-text{color:#7fe0b2}
+.log-warn .log-text{color:#f0c88e}
+.log-phase .log-text{color:#c4b5fd}
+.oauth-help{margin-top:14px;border:1px solid #232735;border-radius:9px;padding:10px 12px;color:#8a90a3;font-size:11px;line-height:1.55}
+.oauth-help summary{cursor:pointer;color:#a18eff;font-weight:700;font-size:11px}
+.oauth-help p{margin:8px 0 0}

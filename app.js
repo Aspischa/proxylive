@@ -112,6 +112,115 @@ document.getElementById('homePingRefresh')?.addEventListener('click', async even
   finally { button.disabled = false; button.textContent = oldText; }
 });
 
+/* build-90: именованные коды ошибок, живой лог подключения (вкладка «Лог»)
+   и этапы подключения с анимацией на главном экране. */
+const ERROR_CODES = {
+  'ERR-NO-APPS': 'Не выбраны приложения для VPN',
+  'ERR-TIMEOUT': 'Истекло время ожидания запуска VPN (45 с)',
+  'ERR-STALE': 'Служба перестала обновлять статус (процесс мог умереть на SB-021)',
+  'ERR-TUN-TRAFFIC': 'Туннель поднят, но трафик через прокси не проходит',
+  'ERR-PERMISSION': 'Системное разрешение VPN не выдано',
+  'ERR-NODE-DEAD': 'Узел мёртв на уровне протокола (TCP отвечает, VLESS — нет)',
+  'ERR-CONFIG': 'Ошибка конфигурации sing-box',
+  'SB-021': 'Создание объекта параметров libbox не вернулось (полный ход — во вкладке «Лог»)',
+};
+const CONNECT_LOG_KEY = 'live-tg-connect-log-v1';
+let connectLogEntries = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(CONNECT_LOG_KEY) || '[]');
+    return Array.isArray(v) ? v.filter(e => e && typeof e.text === 'string').slice(-400) : [];
+  } catch { return []; }
+})();
+function persistConnectLog() { try { localStorage.setItem(CONNECT_LOG_KEY, JSON.stringify(connectLogEntries.slice(-400))); } catch {} }
+function addConnectLog(text, kind = 'info', code = '') {
+  const entry = { ts: Date.now(), text: String(text), kind, code: code || '' };
+  connectLogEntries.push(entry);
+  if (connectLogEntries.length > 400) connectLogEntries = connectLogEntries.slice(-400);
+  persistConnectLog();
+  renderConnectLog();
+  return entry;
+}
+function renderConnectLog() {
+  const list = document.getElementById('logList');
+  if (!list) return;
+  list.innerHTML = connectLogEntries.length ? connectLogEntries.map(entry =>
+    `<div class="log-line log-${escapeHtml(entry.kind || 'info')}"><span class="log-time">${new Date(entry.ts).toLocaleTimeString('ru-RU', { hour12: false })}</span>${entry.code ? `<span class="log-code">${escapeHtml(entry.code)}</span>` : ''}<span class="log-text">${escapeHtml(entry.text)}</span></div>`
+  ).join('') : '<div class="apps-empty">Лог пуст. Нажмите «Подключить» на главном экране — здесь появятся этапы запуска, проверки и ошибки.</div>';
+  list.scrollTop = list.scrollHeight;
+}
+document.getElementById('logCopy')?.addEventListener('click', async () => {
+  const text = connectLogEntries.map(e => `[${new Date(e.ts).toLocaleString('ru-RU')}]${e.code ? ' [' + e.code + ']' : ''} ${e.text}`).join('\n');
+  try { await navigator.clipboard.writeText(text); showToast('Лог подключения скопирован'); }
+  catch { showToast('Браузер не разрешил доступ к буферу обмена'); }
+});
+document.getElementById('logClear')?.addEventListener('click', () => {
+  connectLogEntries = [];
+  persistConnectLog();
+  renderConnectLog();
+  showToast('Лог очищен');
+});
+const CONNECT_STEPS = [
+  { codes: ['SB-000', 'SB-010'], label: 'Запуск службы VPN' },
+  { codes: ['SB-021', 'SB-022', 'SB-023', 'SB-024', 'SB-025', 'SB-026', 'SB-027', 'SB-028', 'SB-029', 'SB-030', 'SB-040'], label: 'Библиотека sing-box (libbox)' },
+  { codes: ['SB-050', 'SB-060', 'SB-070'], label: 'Запуск ядра sing-box' },
+  { codes: ['SB-080', 'SB-085', 'SB-090'], label: 'Создание VPN-интерфейса' },
+  { codes: ['VERIFY'], label: 'Проверка трафика через прокси' },
+];
+let connectStepState = -2;
+let lastLoggedPhaseCode = '';
+function connectStepIndexForCode(code) {
+  if (!code) return -1;
+  for (let i = 0; i < CONNECT_STEPS.length; i++) if (CONNECT_STEPS[i].codes.includes(code)) return i;
+  return -1;
+}
+function showConnectStages() {
+  const hero = document.querySelector('.home-hero');
+  if (hero) hero.classList.add('is-connecting');
+  const orb = document.getElementById('statusOrb');
+  if (orb) orb.classList.add('connecting');
+  const panel = document.getElementById('connectStages');
+  if (panel) {
+    panel.hidden = false;
+    connectStepState = -99;
+    const list = document.getElementById('connectSteps');
+    if (list) list.innerHTML = CONNECT_STEPS.map((step, i) => `<li data-step="${i}"><span class="step-dot"></span><span>${escapeHtml(step.label)}</span></li>`).join('');
+  }
+  lastLoggedPhaseCode = '';
+  renderConnectStage(-1);
+}
+function renderConnectStage(index) {
+  if (index === connectStepState) return;
+  connectStepState = index;
+  document.querySelectorAll('#connectSteps li').forEach((li, i) => {
+    li.classList.toggle('is-done', i < index);
+    li.classList.toggle('is-active', i === index);
+    const dot = li.querySelector('.step-dot');
+    if (dot) dot.textContent = i < index ? '✓' : '';
+  });
+  const bar = document.getElementById('connectProgressBar');
+  if (bar) bar.style.width = `${Math.max(0, Math.min(100, ((index + 1) / CONNECT_STEPS.length) * 100))}%`;
+}
+function setConnectStage(code, phaseLabel) {
+  const index = connectStepIndexForCode(code);
+  if (index < 0) return;
+  renderConnectStage(index);
+  if (code !== lastLoggedPhaseCode) {
+    lastLoggedPhaseCode = code;
+    addConnectLog(phaseLabel || CONNECT_STEPS[index].label, 'phase', code);
+  }
+}
+function finishConnectStages(ok) {
+  const hero = document.querySelector('.home-hero');
+  if (hero) hero.classList.remove('is-connecting');
+  const orb = document.getElementById('statusOrb');
+  if (orb) orb.classList.remove('connecting');
+  const panel = document.getElementById('connectStages');
+  if (ok) {
+    renderConnectStage(CONNECT_STEPS.length);
+    setTimeout(() => { if (panel) panel.hidden = true; }, 1800);
+  } else if (panel) panel.hidden = true;
+}
+
 /* --- Обход белых списков: GitHub rule-sets (SagerNet) --- */
 const WHITELIST_RULESETS = [
   { tag: 'geoip-ru', url: 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs' },
@@ -185,7 +294,7 @@ function openProviderAuth(provider) {
   const submit = document.getElementById('profileSubmit');
   if (submit) submit.textContent = provider === 'google' ? 'Войти через Google (подтвердить)' : 'Войти через GitHub (подтвердить)';
   const hint = document.getElementById('profileProviderHint');
-  if (hint) { hint.hidden = false; hint.textContent = `1) Войдите через ${profileProviderLabel(provider)} в открывшемся окне. 2) Вернитесь в приложение. 3) Укажите имя ниже и нажмите кнопку подтверждения.`; }
+  if (hint) { hint.hidden = false; hint.textContent = `Ручной режим: 1) войдите через ${profileProviderLabel(provider)} в открывшемся окне (если видна страница аккаунта — аккаунт уже найден устройством, это и есть вход). 2) Вернитесь в приложение. 3) Укажите имя ниже и нажмите кнопку подтверждения. Для автоматического входа вставьте Client ID в поля ниже — тогда имя и почта подтянутся сами.`; }
   const url = provider === 'google' ? 'https://accounts.google.com/signin' : 'https://github.com/login';
   try {
     if (window.Capacitor?.Plugins?.Browser?.open) window.Capacitor.Plugins.Browser.open({ url });
@@ -201,8 +310,186 @@ function saveProfile(provider, name, email) {
 document.getElementById('profileButton')?.addEventListener('click', openProfileSheet);
 document.getElementById('profileClose')?.addEventListener('click', closeProfileSheet);
 document.getElementById('profileBackdrop')?.addEventListener('click', event => { if (event.target.id === 'profileBackdrop') closeProfileSheet(); });
-document.getElementById('profileGoogle')?.addEventListener('click', () => openProviderAuth('google'));
-document.getElementById('profileGithub')?.addEventListener('click', () => openProviderAuth('github'));
+/* build-90: настоящий вход через провайдеров.
+   Google — OAuth2 + PKCE с loopback-редиректом на 127.0.0.1:8765 (слушатель
+   SingBoxVpnPlugin.startOAuthListener); нужен только Client ID типа
+   «Desktop app» из Google Cloud Console, секрет не используется и не хранится.
+   GitHub — device flow: код на экране, подтверждение на github.com/login/device;
+   нужен Client ID OAuth-приложения с включённым Device Flow.
+   Без Client ID остаётся ручной режим (openProviderAuth). */
+function oauthBase64Url(bytes) {
+  let binary = '';
+  bytes.forEach(b => { binary += String.fromCharCode(b); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function oauthRandomBytes(count) {
+  const arr = new Uint8Array(count);
+  crypto.getRandomValues(arr);
+  return arr;
+}
+let googleOAuthTimer = null;
+function stopGoogleOAuth() {
+  if (googleOAuthTimer) { clearInterval(googleOAuthTimer); googleOAuthTimer = null; }
+  try { singBoxVpn?.stopOAuthListener?.(); } catch {}
+}
+async function startGoogleOAuth() {
+  const clientId = (localStorage.getItem('live-tg-google-client-id') || '').trim();
+  if (!clientId || !singBoxVpn?.startOAuthListener) { openProviderAuth('google'); return; }
+  stopGoogleOAuth();
+  const submit = document.getElementById('profileSubmit');
+  if (submit) submit.textContent = 'Войти через Google (подтвердить)';
+  try {
+    const verifier = oauthBase64Url(oauthRandomBytes(32));
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+    const challenge = oauthBase64Url(new Uint8Array(digest));
+    const state = oauthBase64Url(oauthRandomBytes(16));
+    try { localStorage.setItem('live-tg-oauth-verifier', verifier); } catch {}
+    await singBoxVpn.startOAuthListener({ port: 8765 });
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: 'http://127.0.0.1:8765/oauth2redirect',
+      response_type: 'code',
+      scope: 'openid email profile',
+      code_challenge: challenge,
+      code_challenge_method: 'S256',
+      state,
+      prompt: 'select_account'
+    });
+    const hint = document.getElementById('profileProviderHint');
+    if (hint) { hint.hidden = false; hint.textContent = 'Войдите через Google в открывшемся окне и выберите аккаунт. После входа браузер покажет страницу «Вход выполнен» — вернитесь в приложение, имя и почта заполнятся сами.'; }
+    window.open('https://accounts.google.com/o/oauth2/v2/auth?' + params.toString(), '_blank', 'noopener');
+    showToast('Войдите через Google в открывшемся окне — приложение само получит результат');
+    let waitedMs = 0;
+    googleOAuthTimer = setInterval(async () => {
+      waitedMs += 1200;
+      try {
+        const result = await singBoxVpn.pollOAuth();
+        if (result?.error) {
+          stopGoogleOAuth();
+          showToast('Вход через Google не завершён: ' + result.error);
+        } else if (result?.code) {
+          stopGoogleOAuth();
+          await exchangeGoogleCode(result.code);
+        }
+      } catch {}
+      if (waitedMs > 180000) {
+        stopGoogleOAuth();
+        showToast('Время ожидания входа через Google истекло — попробуйте ещё раз.');
+      }
+    }, 1200);
+  } catch (error) {
+    stopGoogleOAuth();
+    showToast('Не удалось начать вход через Google: ' + (error?.message || error));
+  }
+}
+async function exchangeGoogleCode(code) {
+  const clientId = (localStorage.getItem('live-tg-google-client-id') || '').trim();
+  const verifier = localStorage.getItem('live-tg-oauth-verifier') || '';
+  try {
+    const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        code,
+        client_id: clientId,
+        redirect_uri: 'http://127.0.0.1:8765/oauth2redirect',
+        grant_type: 'authorization_code',
+        code_verifier: verifier
+      })
+    });
+    const token = await tokenResponse.json();
+    if (!token.access_token) throw new Error(token.error_description || token.error || 'Google не вернул access_token');
+    const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+      headers: { Authorization: 'Bearer ' + token.access_token }
+    });
+    const profile = await profileResponse.json();
+    const name = profile.name || profile.email || 'Пользователь Google';
+    saveProfile('google', name, profile.email || '');
+    renderProfile();
+    showToast('Вы вошли через Google: ' + name);
+    closeProfileSheet();
+  } catch (error) {
+    showToast('Не удалось завершить вход через Google (' + (error?.message || error) + '). Введите имя ниже и нажмите «Войти через Google (подтвердить)».');
+  }
+}
+let githubDeviceTimer = null;
+function stopGitHubDeviceFlow() {
+  if (githubDeviceTimer) { clearInterval(githubDeviceTimer); githubDeviceTimer = null; }
+}
+async function startGitHubDeviceFlow() {
+  const clientId = (localStorage.getItem('live-tg-github-client-id') || '').trim();
+  if (!clientId) { openProviderAuth('github'); return; }
+  stopGitHubDeviceFlow();
+  const submit = document.getElementById('profileSubmit');
+  if (submit) submit.textContent = 'Войти через GitHub (подтвердить)';
+  try {
+    const hint = document.getElementById('profileProviderHint');
+    if (hint) { hint.hidden = false; hint.textContent = 'Запрашиваем код устройства у GitHub…'; }
+    const codeResponse = await fetch('https://github.com/login/device/code', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ client_id: clientId, scope: 'read:user user:email' })
+    });
+    const device = await codeResponse.json();
+    if (!device.device_code) throw new Error(device.error_description || device.error || 'GitHub не вернул device_code');
+    if (hint) hint.textContent = `Введите код ${device.user_code} на странице GitHub (откроется сейчас), затем вернитесь сюда — вход завершится сам. Код действует ${Math.round((device.expires_in || 600) / 60)} мин.`;
+    window.open(device.verification_uri || 'https://github.com/login/device', '_blank', 'noopener');
+    let intervalMs = Math.max(1, Number(device.interval || 5)) * 1000;
+    let waitedMs = 0;
+    const maxWaitMs = Math.min(900000, Math.max(60000, Number(device.expires_in || 600) * 1000));
+    const poll = async () => {
+      waitedMs += intervalMs;
+      try {
+        const tokenResponse = await fetch('https://github.com/login/oauth/access_token', {
+          method: 'POST',
+          headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({
+            client_id: clientId,
+            device_code: device.device_code,
+            grant_type: 'urn:ietf:params:oauth:grant-type:device_code'
+          })
+        });
+        const token = await tokenResponse.json();
+        if (token.access_token) {
+          stopGitHubDeviceFlow();
+          const profileResponse = await fetch('https://api.github.com/user', {
+            headers: { Authorization: 'Bearer ' + token.access_token, Accept: 'application/vnd.github+json' }
+          });
+          const profile = await profileResponse.json();
+          const name = profile.name || profile.login || 'Пользователь GitHub';
+          saveProfile('github', name, profile.email || '');
+          renderProfile();
+          showToast('Вы вошли через GitHub: ' + name);
+          closeProfileSheet();
+          return;
+        }
+        if (token.error === 'slow_down') intervalMs += 5000;
+        else if (token.error && token.error !== 'authorization_pending') {
+          stopGitHubDeviceFlow();
+          showToast('Вход через GitHub отменён или истёк: ' + (token.error_description || token.error));
+        }
+      } catch {}
+      if (waitedMs > maxWaitMs) {
+        stopGitHubDeviceFlow();
+        showToast('Время ожидания входа через GitHub истекло — попробуйте ещё раз.');
+      }
+    };
+    githubDeviceTimer = setInterval(poll, intervalMs);
+    poll();
+  } catch (error) {
+    showToast('Не удалось начать вход через GitHub: ' + (error?.message || error));
+  }
+}
+document.getElementById('profileGoogle')?.addEventListener('click', () => startGoogleOAuth());
+document.getElementById('profileGithub')?.addEventListener('click', () => startGitHubDeviceFlow());
+['googleClientIdInput', 'githubClientIdInput'].forEach(id => {
+  const input = document.getElementById(id);
+  if (!input) return;
+  const key = id === 'googleClientIdInput' ? 'live-tg-google-client-id' : 'live-tg-github-client-id';
+  try { input.value = localStorage.getItem(key) || ''; } catch {}
+  input.addEventListener('change', () => { try { localStorage.setItem(key, input.value.trim()); } catch {} });
+  input.addEventListener('blur', () => { try { localStorage.setItem(key, input.value.trim()); } catch {} });
+});
 document.getElementById('profileLogout')?.addEventListener('click', () => {
   profileData = null;
   pendingProvider = 'email';
@@ -319,7 +606,7 @@ function showView(name, options = {}) {
     const isActive = button.dataset.view === name || (button.dataset.view === 'servers' && (name === 'catalog' || name === 'generator'));
     button.classList.toggle('active', isActive);
   });
-  const labels = { overview: 'Главная', servers: 'Серверы', generator: 'Серверы', catalog: 'Серверы', guide: 'Инструкция', routing: 'Маршрут', notifications: 'Оповещения', settings: 'Настройки' };
+  const labels = { overview: 'Главная', servers: 'Серверы', generator: 'Серверы', catalog: 'Серверы', guide: 'Инструкция', routing: 'Маршрут', notifications: 'Оповещения', log: 'Лог', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
   $('#backButton').classList.toggle('visible', name !== 'overview');
   $('#backButton').setAttribute('aria-hidden', String(name === 'overview'));
@@ -328,6 +615,7 @@ function showView(name, options = {}) {
   if (name === 'routing') { try { renderInstalledApps(); if (!installedApps.length && nativeVpn) refreshInstalledApps(); } catch {} }
   syncHomeOverview();
   if (name === 'notifications') renderNotifications();
+  if (name === 'log') renderConnectLog();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function setConnectionState(state) {
@@ -1150,6 +1438,7 @@ async function disconnectNativeVpn() {
     $('#statusOrb').classList.remove('connected');
     $('#connectText').textContent = 'Подключить';
     $('#connectButton').classList.remove('is-connected');
+    addConnectLog('VPN отключён пользователем', 'ok');
     showToast(`${engineName} отключён; приложения идут напрямую`);
   } catch (error) { reportError(error, 'Не удалось отключить VPN', activeVpnEngine === 'singbox' ? 'sing-box' : 'wireguard'); }
 }
@@ -1663,12 +1952,15 @@ async function connectCatalogNode(nodeId) {
   }
   if (!includedApplications.length) {
     showView('routing');
-    notifyUser({ severity: 'warning', title: 'Не выбраны приложения для VPN', message: 'Сначала отметьте приложения в разделе «Маршрутизация», затем вернитесь в каталог и нажмите подключение ещё раз.', source: 'sing-box', details: { Узел: node.name } });
+    addConnectLog('Подключение остановлено: не выбраны приложения для VPN', 'error', 'ERR-NO-APPS');
+    notifyUser({ severity: 'warning', code: 'ERR-NO-APPS', title: 'Не выбраны приложения для VPN', message: 'Сначала отметьте приложения в разделе «Маршрутизация», затем вернитесь в каталог и нажмите подключение ещё раз.', source: 'sing-box', details: { Узел: node.name } });
     return;
   }
   const button = [...document.querySelectorAll('[data-connect-node]')].find(item => item.dataset.connectNode === nodeId);
   singBoxConnectInFlight = true;
   if (button) { button.disabled = true; button.textContent = 'Подключаем…'; }
+  addConnectLog(`Подключение узла «${node.name}» (${node.host}:${node.port || ''}, ${node.protocol})`, 'info', 'CONNECT');
+  showConnectStages();
   let startRequested = false;
   try {
     // Android permits only one active VPN at a time. Stop any existing tunnel cleanly first.
@@ -1684,10 +1976,13 @@ async function connectCatalogNode(nodeId) {
     if (!failoverOutbounds.length) failoverOutbounds.push({ ...JSON.parse(JSON.stringify(outbound)), tag: 'proxy-1' });
     const config = buildSingBoxConfig(failoverOutbounds, includedApplications);
     await singBoxVpn.saveNode({ id, name: node.name, config: JSON.stringify(config) });
+    addConnectLog(`Приложений через VPN: ${includedApplications.length}; резервных узлов: ${Math.max(0, failoverOutbounds.length - 1)}`, 'info');
     const attemptStart = Date.now();
     await singBoxVpn.connect({ id, includedApplications });
     startRequested = true;
     let engineStatus = { state: 'connecting' };
+    let lastPhaseSignature = '';
+    let lastPhaseChangeAt = Date.now();
     for (let attempt = 0; attempt < 90; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 500));
       engineStatus = await singBoxVpn.status();
@@ -1700,7 +1995,22 @@ async function connectCatalogNode(nodeId) {
         if (!statusUpdatedAt || statusUpdatedAt < attemptStart - 2000) continue;
         throw new Error(engineStatus.error || 'Android остановил VPN-службу до установления туннеля. Разрешение VPN при этом могло быть уже выдано — подробности и фаза остановки смотрите в отчёте для диагностики ниже.');
       }
+      const phaseMatch = String(engineStatus.error || '').match(/SB-\d{3}[a-z]?/);
+      const phaseCode = phaseMatch ? phaseMatch[0] : '';
+      const phaseLine = String(engineStatus.error || '').split('\n')[0].replace(/· ЗАВИСЛО.*$/, '').trim();
+      const signature = phaseCode + '|' + phaseLine;
+      if (signature !== lastPhaseSignature) {
+        lastPhaseSignature = signature;
+        lastPhaseChangeAt = Date.now();
+        if (phaseCode) setConnectStage(phaseCode, phaseLine);
+      } else if (attempt > 10 && Date.now() - lastPhaseChangeAt > 15000) {
+        const code = phaseCode === 'SB-021' ? 'SB-021' : 'ERR-STALE';
+        addConnectLog('Служба перестала обновлять статус на фазе ' + (phaseCode || 'неизвестна'), 'error', code);
+        finishConnectStages(false);
+        throw new Error(`Служба sing-box перестала обновлять статус на фазе ${phaseLine || 'SB-UNKNOWN'}. Код: ${code}. Процесс службы мог умереть при создании объекта libbox — полный ход подключения смотрите во вкладке «Лог».`);
+      }
     }
+    setConnectStage('VERIFY', 'VPN-интерфейс создан, проверяем трафик через прокси');
     if (engineStatus.state !== 'connected') throw new Error(`VPN не запустился за 45 секунд. Код и этап: ${engineStatus.error || 'SB-UNKNOWN · приложение не получило состояние службы'}. Сообщите этот код для диагностики.`);
     // Check once more so immediate libbox errors after TUN creation are shown to the user.
     await new Promise(resolve => setTimeout(resolve, 1000));
@@ -1714,6 +2024,8 @@ async function connectCatalogNode(nodeId) {
     // приложения бесконечно «подключаются», а sing-box рапортует SUCCESS.
     const tunnelDelay = await verifyTunnelDelay();
     lastTunnelDelayMs = tunnelDelay;
+    finishConnectStages(true);
+    addConnectLog(tunnelDelay ? `Туннель работает, задержка через прокси: ${tunnelDelay} мс` : 'Туннель поднят, но проверка трафика через прокси не пройдена', tunnelDelay ? 'ok' : 'error', tunnelDelay ? '' : 'ERR-TUN-TRAFFIC');
     activeVpnEngine = 'singbox';
     routeVpnActive = true;
     renderRouteProfileState();
@@ -1735,7 +2047,7 @@ async function connectCatalogNode(nodeId) {
     });
     if (!tunnelDelay) {
       notifyUser({
-        severity: 'error', title: 'Туннель поднят, но трафик не идёт',
+        severity: 'error', code: 'ERR-TUN-TRAFFIC', title: 'Туннель поднят, но трафик не идёт',
         message: 'sing-box запущен и VPN-интерфейс создан, но проверка через прокси (generate_204) не пройдена. Чаще всего такой бесплатный узел мёртв на уровне протокола: TCP-порт отвечает, а VLESS-соединение не устанавливается. Либо у узла не работает DNS. Попробуйте подключить другой узел кнопкой «Подключить через sing-box» у другого узла в каталоге.',
         source: 'sing-box',
         details: { Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`, 'Приложений через VPN': includedApplications.length, ...(engineStatus.tunDiag ? { TUN: String(engineStatus.tunDiag).slice(0, 600) } : {}) }
@@ -1744,6 +2056,14 @@ async function connectCatalogNode(nodeId) {
   } catch (error) {
     console.error('sing-box catalog connect failed', error);
     if (startRequested) { try { await singBoxVpn.disconnect(); } catch {} }
+    finishConnectStages(false);
+    const failedText = error?.message || '';
+    const derivedCode = failedText.includes('SB-021') ? 'SB-021'
+      : /перестала обновлять статус/.test(failedText) ? 'ERR-STALE'
+      : /45 секунд/.test(failedText) ? 'ERR-TIMEOUT'
+      : /разрешение VPN|Системное разрешение/.test(failedText) ? 'ERR-PERMISSION'
+      : 'ERR-CONFIG';
+    addConnectLog(failedText.split('\n')[0].slice(0, 300), 'error', derivedCode);
     /* Раньше сюда падал только зелёный тост на 2,5 с — например
        «VPN не запустился за 45 секунд. Код и этап: SB-021 · …».
        Теперь это постоянная запись во вкладке «Оповещения». */

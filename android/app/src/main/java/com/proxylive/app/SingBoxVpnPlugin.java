@@ -55,6 +55,9 @@ public class SingBoxVpnPlugin extends Plugin {
     }
 
     private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
+    private volatile java.net.ServerSocket oauthServerSocket;
+    private volatile String pendingOAuthCode;
+    private volatile String pendingOAuthError;
     private final ExecutorService probeExecutor = Executors.newFixedThreadPool(4);
 
     private SharedPreferences securePreferences() throws Exception {
@@ -402,6 +405,111 @@ public class SingBoxVpnPlugin extends Plugin {
             if (!tunDiag.isEmpty()) result.put("tunDiag", tunDiag);
         }
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void startOAuthListener(PluginCall call) {
+        // Loopback OAuth redirect receiver for the Google sign-in flow:
+        // the browser redirects to http://127.0.0.1:<port>/oauth2redirect?code=...
+        // and this one-shot listener hands the code to the web layer via
+        // pollOAuth(). Binds loopback only, accepts a single connection,
+        // and times out after 3 minutes.
+        int port = call.getInt("port", 8765);
+        if (oauthServerSocket != null && !oauthServerSocket.isClosed()) {
+            JSObject ready = new JSObject();
+            ready.put("started", true);
+            ready.put("port", port);
+            call.resolve(ready);
+            return;
+        }
+        pendingOAuthCode = null;
+        pendingOAuthError = null;
+        Thread listener = new Thread(() -> {
+            try {
+                java.net.ServerSocket server = new java.net.ServerSocket(port, 1, java.net.InetAddress.getLoopbackAddress());
+                server.setSoTimeout(180000);
+                oauthServerSocket = server;
+                java.net.Socket socket = server.accept();
+                socket.setSoTimeout(10000);
+                java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
+                String requestLine = reader.readLine();
+                String header;
+                while ((header = reader.readLine()) != null && !header.isEmpty()) { }
+                String query = "";
+                if (requestLine != null) {
+                    int q = requestLine.indexOf('?');
+                    if (q >= 0) {
+                        int sp = requestLine.indexOf(' ', q);
+                        query = requestLine.substring(q + 1, sp > q ? sp : requestLine.length());
+                    }
+                }
+                java.util.Map<String, String> params = new java.util.HashMap<>();
+                for (String pair : query.split("&")) {
+                    int eq = pair.indexOf('=');
+                    if (eq > 0) {
+                        params.put(java.net.URLDecoder.decode(pair.substring(0, eq), StandardCharsets.UTF_8.name()),
+                                java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8.name()));
+                    }
+                }
+                pendingOAuthCode = params.get("code");
+                pendingOAuthError = params.get("error");
+                String page = "<!doctype html><html><head><meta charset=utf-8><title>Live-TG-Proxy</title></head>"
+                        + "<body style='font-family:sans-serif;text-align:center;padding:48px 20px'>"
+                        + "<h2>Вход выполнен</h2><p>Можно вернуться в приложение Live-TG-Proxy — вход завершится автоматически.</p>"
+                        + "</body></html>";
+                byte[] body = page.getBytes(StandardCharsets.UTF_8);
+                java.io.OutputStream out = socket.getOutputStream();
+                out.write(("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: "
+                        + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                out.write(body);
+                out.flush();
+                socket.close();
+            } catch (Exception e) {
+                if (pendingOAuthCode == null && pendingOAuthError == null) {
+                    pendingOAuthError = "listener: " + (e.getMessage() == null ? e.toString() : e.getMessage());
+                }
+            } finally {
+                closeOAuthListener();
+            }
+        }, "oauth-listener");
+        listener.setDaemon(true);
+        listener.start();
+        JSObject result = new JSObject();
+        result.put("started", true);
+        result.put("port", port);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void pollOAuth(PluginCall call) {
+        JSObject result = new JSObject();
+        if (pendingOAuthCode != null) {
+            result.put("code", pendingOAuthCode);
+            pendingOAuthCode = null;
+            closeOAuthListener();
+        } else if (pendingOAuthError != null) {
+            result.put("error", pendingOAuthError);
+            pendingOAuthError = null;
+            closeOAuthListener();
+        }
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void stopOAuthListener(PluginCall call) {
+        pendingOAuthCode = null;
+        pendingOAuthError = null;
+        closeOAuthListener();
+        call.resolve();
+    }
+
+    private void closeOAuthListener() {
+        try {
+            java.net.ServerSocket server = oauthServerSocket;
+            oauthServerSocket = null;
+            if (server != null) server.close();
+        } catch (Exception ignored) { }
     }
 
     @PluginMethod
