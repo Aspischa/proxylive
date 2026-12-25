@@ -88,7 +88,10 @@ jobs:
       - name: Zipalign and sign APK (apksig, SHA-256 only)
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIG_JAR="$(find "$SDK_ROOT/build-tools" -path '*/lib/apksigner.jar' 2>/dev/null | sort -V | tail -n 1)"
+          APKSIG_JAR="$(find ~/.gradle -name 'apksig-*.jar' 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$SDK_ROOT/build-tools/34.0.0/lib/apksigner.jar"; fi
+          if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ]; then APKSIG_JAR="$(find "$SDK_ROOT/build-tools" -path '*/lib/apksigner.jar' 2>/dev/null | sort -V | tail -n 1)"; fi
+          echo "::notice title=apksig jar::$APKSIG_JAR"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$APKSIG_JAR" ] || [ ! -f "$APKSIG_JAR" ] || [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
             echo "::error title=Signing tools not found::apksig_jar=$APKSIG_JAR zipalign=$ZIPALIGN SDK=$SDK_ROOT"
@@ -118,6 +121,7 @@ jobs:
                   Object sha256SigAlg = null;
                   for (String cn : new String[]{
                           "com.android.apksig.SignatureAlgorithm",
+                "com.android.apksig.internal.apk.SignatureAlgorithm",
                           "com.android.apksig.internal.sign.SignatureAlgorithm",
                           "com.android.apksig.crypto.SignatureAlgorithm"}) {
                       try {
@@ -125,13 +129,16 @@ jobs:
                           Object[] consts = c.getEnumConstants();
                           if (consts == null) continue;
                           for (Object o : consts) {
-                              if (o instanceof Enum && ((Enum<?>) o).name().equals("RSA_SHA256")) { sha256SigAlg = o; break; }
+                              if (o instanceof Enum) {
+                                  String en = ((Enum<?>) o).name();
+                                  if (en.equals("RSA_SHA256") || en.equals("RSA_PKCS1_V1_5_WITH_SHA256")) { sha256SigAlg = o; break; }
+                              }
                           }
                           if (sha256SigAlg == null) {
                               for (Object o : consts) {
                                   if (o instanceof Enum) {
                                       String n = ((Enum<?>) o).name();
-                                      if (n.contains("RSA") && n.contains("SHA256") && !n.contains("PSS")) { sha256SigAlg = o; break; }
+                                      if (n.contains("RSA") && n.contains("SHA256") && !n.contains("PSS") && !n.contains("VERITY") && !n.contains("SHA512")) { sha256SigAlg = o; break; }
                                   }
                               }
                           }
@@ -150,11 +157,24 @@ jobs:
                       System.out.println("::warning title=apksig algorithms fallback::setSignatureAlgorithms unavailable: " + e.getCause());
                   }
                   try {
-                      Class<?> digestClass = Class.forName("com.android.apksig.DigestAlgorithm");
-                      @SuppressWarnings({"unchecked", "rawtypes"})
-                      Object sha256 = Enum.valueOf((Class) digestClass, "SHA256");
-                      builder.getClass().getMethod("setDigests", java.util.List.class)
-                          .invoke(builder, Collections.singletonList(sha256));
+                      Object sha256 = null;
+                      for (String cn : new String[]{
+                              "com.android.apksig.DigestAlgorithm",
+                              "com.android.apksig.internal.apk.v1.DigestAlgorithm"}) {
+                          try {
+                              Class<?> digestClass = Class.forName(cn);
+                              @SuppressWarnings({"unchecked", "rawtypes"})
+                              Object candidate = Enum.valueOf((Class) digestClass, "SHA256");
+                              sha256 = candidate;
+                              break;
+                          } catch (Throwable ignored) { }
+                      }
+                      if (sha256 != null) {
+                          builder.getClass().getMethod("setDigests", java.util.List.class)
+                              .invoke(builder, Collections.singletonList(sha256));
+                      } else {
+                          System.out.println("::warning title=apksig digests fallback::DigestAlgorithm.SHA256 not found");
+                      }
                   } catch (ReflectiveOperationException e) {
                       System.out.println("::warning title=apksig digests fallback::setDigests unavailable: " + e.getCause());
                   }
