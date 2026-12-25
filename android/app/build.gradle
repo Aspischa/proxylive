@@ -5,7 +5,10 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.proxylive.app"
-        minSdkVersion 24
+        // 23 (not 24) so AGP emits the V1 JAR signature alongside V2+V3 in the
+        // same signing pass; the libbox AAR declaring minSdk 24 is overridden
+        // via tools:overrideLibrary in AndroidManifest.xml.
+        minSdkVersion 23
         // libbox ships four large native binaries; keep the downloadable phone APK arm64-only.
         ndk { abiFilters 'arm64-v8a' }
         targetSdkVersion rootProject.ext.targetSdkVersion

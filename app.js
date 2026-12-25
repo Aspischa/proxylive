@@ -1148,8 +1148,8 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
     },
     inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
     outbounds: candidates.length > 1
-      ? [...candidates, { type: 'direct', tag: 'direct' }, proxyGroup]
-      : [proxyGroup, { type: 'direct', tag: 'direct' }],
+      ? [...candidates, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }, proxyGroup]
+      : [proxyGroup, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }],
     route: { auto_detect_interface: true, final: 'proxy' }
   };
 }
