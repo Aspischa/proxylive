@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ProxyLive — прокси и VPN через sing-box</title>
+<meta name="description" content="ProxyLive: проверка прокси, подключение через sing-box и журнал оповещений об ошибках с кодами диагностики.">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo">
+    <span class="logo-mark" aria-hidden="true">◉</span>
+    <span>ProxyLive<small>прокси · sing-box</small></span>
+  </div>
+  <button class="bell-btn" id="bellBtn" type="button" aria-label="Открыть оповещения">
+    🔔<span class="badge" id="bellBadge" hidden>0</span>
+  </button>
+</header>
+
+<main>
+  <!-- ======================= ВКЛАДКА «ПРОКСИ» ======================= -->
+  <section id="panel-proxy" role="tabpanel" aria-labelledby="tab-proxy">
+    <h1>Прокси и VPN</h1>
+    <p class="subtitle">Сервер доступен, подключение — через sing-box (libbox). Если запуск зависнет, ошибка с кодом попадёт во вкладку «Оповещения» и не пропадёт.</p>
+
+    <div class="card">
+      <div class="proxy-top">
+        <div>
+          <div class="proxy-name">LESS · Европа</div>
+          <div class="proxy-addr" id="proxyAddr">less.example:443</div>
+        </div>
+        <span class="chip ok" id="tcpChip"><span class="dot"></span><span id="tcpChipText">TCP отвечает · 295 мс</span></span>
+      </div>
+
+      <div class="row-gap">
+        <button class="btn" id="tcpBtn" type="button">Проверить TCP</button>
+        <button class="btn btn-ghost" id="copyConfigBtn" type="button">Копировать конфиг</button>
+      </div>
+
+      <div class="row-gap">
+        <button class="btn btn-primary" id="connectBtn" type="button">Подключить через sing-box</button>
+      </div>
+      <p class="hint" id="bridgeHint">
+        Идёт проверка этапов libbox с watchdog 45 с на этап. В браузере нативного sing-box нет —
+        показана симуляция того самого зависания на <code>SB-021</code>; в Android-приложении
+        вместо симуляции будет вызов нативного моста <code>ProxyLiveNative</code> (см. README).
+      </p>
+    </div>
+
+    <!-- Прогресс подключения: видно, на каком этапе зависло -->
+    <div class="card progress-card" id="progressCard" hidden>
+      <div class="progress-head">
+        <span class="progress-title">Подключение через sing-box</span>
+        <span class="elapsed" id="elapsed">0.0 с</span>
+      </div>
+      <div class="watchdog-bar" aria-hidden="true"><div class="watchdog-fill" id="watchdogFill"></div></div>
+      <div class="watchdog-note" id="watchdogNote">Watchdog: 45 с на текущий этап</div>
+      <ol class="steps" id="stepsList"></ol>
+      <div class="row-gap">
+        <button class="btn btn-small" id="cancelBtn" type="button">Отменить</button>
+      </div>
+    </div>
+
+    <!-- Мини-блок: последняя ошибка всегда на виду и ведёт во вкладку -->
+    <div class="card" id="lastErrorCard" hidden>
+      <div class="last-error">
+        <span class="sev-ico sev-error" style="background:var(--red-dim);color:var(--red);border:1px solid #6e2b3a;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800">✕</span>
+        <div style="flex:1;min-width:0">
+          <strong id="lastErrorTitle">Ошибка</strong>
+          <p id="lastErrorText"></p>
+          <div class="row-gap" style="margin-top:10px">
+            <button class="btn btn-small btn-purple" id="openNotifsFromError" type="button">Открыть во вкладке «Оповещения»</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== ВКЛАДКА «ОПОВЕЩЕНИЯ» ==================== -->
+  <section id="panel-notifications" role="tabpanel" aria-labelledby="tab-notifications" hidden>
+    <h1>Оповещения</h1>
+    <p class="subtitle">Сюда попадают <strong>все</strong> ошибки и предупреждения приложения — с кодом, этапом и временем. Ничего не исчезает через несколько секунд, как раньше. История сохраняется и после перезагрузки.</p>
+
+    <div class="stats">
+      <div class="stat"><b id="statTotal">0</b><span>Всего</span></div>
+      <div class="stat stat-unread"><b id="statUnread">0</b><span>Непрочитанных</span></div>
+      <div class="stat stat-errors"><b id="statErrors">0</b><span>Ошибок</span></div>
+    </div>
+
+    <div class="toolbar">
+      <input class="search-box" id="searchInput" type="search" placeholder="Поиск по коду (SB-021), этапу или тексту…">
+      <div class="filter-chips" id="filterChips" role="group" aria-label="Фильтр оповещений"></div>
+    </div>
+
+    <div class="actions-row">
+      <button class="btn btn-small" id="markAllBtn" type="button">Отметить все прочитанными</button>
+      <button class="btn btn-small" id="clearReadBtn" type="button">Очистить прочитанные</button>
+      <button class="btn btn-small btn-ghost" id="testNotifBtn" type="button">+ Тестовое уведомление</button>
+    </div>
+
+    <div id="notifList"></div>
+
+    <div class="card empty-state" id="emptyState" hidden>
+      <span class="big-ico">✓</span>
+      <strong>Здесь пусто</strong>
+      <p>Нет оповещений по текущему фильтру. Ошибки подключения и проверки прокси появятся здесь автоматически.</p>
+    </div>
+
+    <div class="row-gap">
+      <button class="btn btn-purple" id="copyReportBtn" type="button" style="flex:1">Копировать отчёт для диагностики</button>
+    </div>
+    <p class="hint">Отчёт содержит код, этап, время и текст последних оповещений — именно то, что просят прислать в ошибке «Сообщите этот код для диагностики».</p>
+  </section>
+</main>
+
+<div id="toasts" aria-live="polite"></div>
+
+<nav class="tabbar" aria-label="Вкладки">
+  <button class="tab-btn active" id="tab-proxy" type="button" role="tab" aria-selected="true" aria-controls="panel-proxy">
+    🌐 Прокси
+  </button>
+  <button class="tab-btn" id="tab-notifications" type="button" role="tab" aria-selected="false" aria-controls="panel-notifications">
+    🔔 Оповещения <span class="badge" id="tabBadge" hidden>0</span>
+  </button>
+</nav>
+
+<script src="js/notifications.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
