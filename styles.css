@@ -287,3 +287,17 @@ button.top-avatar{border:0;cursor:pointer;font:inherit;color:inherit}
 .oauth-help{margin-top:14px;border:1px solid #232735;border-radius:9px;padding:10px 12px;color:#8a90a3;font-size:11px;line-height:1.55}
 .oauth-help summary{cursor:pointer;color:#a18eff;font-weight:700;font-size:11px}
 .oauth-help p{margin:8px 0 0}
+
+
+/* build-91: анимация подключения заметнее — кольцо вокруг индикатора,
+   этапы карточкой сразу под кнопкой, мерцающий прогресс, упавший этап */
+#statusOrb{position:relative}
+#statusOrb.connecting::after{content:'';position:absolute;inset:-8px;border-radius:50%;border:2px dashed rgba(139,124,248,.75);animation:orbSpin 2.5s linear infinite;pointer-events:none}
+@keyframes orbSpin{to{transform:rotate(360deg)}}
+.connect-stages{margin-top:14px;text-align:left;background:#12151f;border:1px solid #262b3d;border-radius:12px;padding:14px}
+.connect-progress{height:10px;margin-bottom:14px}
+.connect-progress span{background:linear-gradient(90deg,#7263c4,#55d6a1,#7263c4);background-size:200% 100%;animation:progressShimmer 1.6s linear infinite}
+@keyframes progressShimmer{to{background-position:200% 0}}
+.connect-steps li .step-dot{width:24px;height:24px;font-size:12px;font-weight:700}
+.connect-steps li.is-failed{color:#ff9aa2}
+.connect-steps li.is-failed .step-dot{border-color:#8a3247;background:#3a1d28;color:#ff7b88}

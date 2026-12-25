@@ -522,11 +522,16 @@ public class SingBoxVpnPlugin extends Plugin {
             HttpURLConnection connection = null;
             JSObject result = new JSObject();
             try {
+                String tag = call.getString("tag", "proxy");
+                if (tag == null || !tag.matches("[A-Za-z0-9_-]{1,64}")) tag = "proxy";
+                int timeoutMs = call.getInt("timeoutMs", 9000);
+                if (timeoutMs < 3000) timeoutMs = 3000;
+                if (timeoutMs > 12000) timeoutMs = 12000;
                 String testUrl = URLEncoder.encode("https://www.gstatic.com/generate_204", StandardCharsets.UTF_8.name());
-                URL url = new URL("http://127.0.0.1:19090/proxies/proxy/delay?timeout=9000&url=" + testUrl);
+                URL url = new URL("http://127.0.0.1:19090/proxies/" + URLEncoder.encode(tag, StandardCharsets.UTF_8.name()) + "/delay?timeout=" + timeoutMs + "&url=" + testUrl);
                 connection = (HttpURLConnection) url.openConnection();
                 connection.setConnectTimeout(3000);
-                connection.setReadTimeout(12000);
+                connection.setReadTimeout(timeoutMs + 3000);
                 connection.setRequestProperty("Authorization", "Bearer proxylive-local");
                 int status = connection.getResponseCode();
                 InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
@@ -538,6 +543,7 @@ public class SingBoxVpnPlugin extends Plugin {
                         while ((count = in.read(buffer)) != -1 && body.length() < 4096) body.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
                     }
                 }
+                result.put("tag", tag);
                 result.put("httpStatus", status);
                 result.put("body", body.toString());
                 if (status == 200) {

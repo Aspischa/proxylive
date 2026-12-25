@@ -71,16 +71,29 @@ function updateHomePing() {
   if (pingEl) pingEl.textContent = text;
   if (statEl) statEl.textContent = stat;
 }
-async function verifyTunnelDelay() {
-  if (!singBoxVpn || typeof singBoxVpn.proxyDelay !== 'function') return null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const result = await singBoxVpn.proxyDelay();
-      if (result && result.ok && Number(result.delay) > 0) return Number(result.delay);
-    } catch {}
-    await new Promise(resolve => setTimeout(resolve, 1200));
+async function probeProxyDelay(tag, timeoutMs) {
+  if (!singBoxVpn || typeof singBoxVpn.proxyDelay !== 'function') return { ok: false, error: 'Clash API недоступен (нет плагина)' };
+  try { return await singBoxVpn.proxyDelay({ tag: tag || 'proxy', timeoutMs: timeoutMs || 9000 }); }
+  catch (error) { return { ok: false, error: String(error?.message || error) }; }
+}
+async function verifyTunnelDelay(candidateTags = []) {
+  const attempts = [];
+  if (!singBoxVpn || typeof singBoxVpn.proxyDelay !== 'function') return { delay: null, attempts, clashReachable: false };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const result = await probeProxyDelay('proxy', 8000);
+    attempts.push({ tag: 'proxy', ...result });
+    if (result.ok && Number(result.delay) > 0) return { delay: Number(result.delay), attempts, clashReachable: true };
+    await new Promise(resolve => setTimeout(resolve, 1000));
   }
-  return null;
+  // Группа не прошла: пробуем каждого кандидата по отдельности. Так видно,
+  // мёртвы все узлы, DNS/конфиг сломан у всех, или жив именно резервный узел.
+  for (const tag of candidateTags) {
+    if (tag === 'proxy') continue;
+    const result = await probeProxyDelay(tag, 4000);
+    attempts.push({ tag, ...result });
+    if (result.ok && Number(result.delay) > 0) return { delay: Number(result.delay), attempts, clashReachable: true, aliveTag: tag };
+  }
+  return { delay: null, attempts, clashReachable: attempts.some(a => a.httpStatus === 200) };
 }
 document.getElementById('homePingRefresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
@@ -89,7 +102,7 @@ document.getElementById('homePingRefresh')?.addEventListener('click', async even
   button.textContent = 'Проверяем…';
   try {
     if (routeVpnActive && activeVpnEngine === 'singbox') {
-      const delay = await verifyTunnelDelay();
+      const delay = (await verifyTunnelDelay()).delay;
       lastTunnelDelayMs = delay;
       if (delay == null && typeof showToast === 'function') showToast('Туннель поднят, но проверка трафика не пройдена: узел не пропускает соединение');
     } else if (singBoxVpn && typeof singBoxVpn.probeNodes === 'function' && window.Capacitor?.isNativePlatform?.()) {
@@ -119,6 +132,7 @@ const ERROR_CODES = {
   'ERR-TIMEOUT': 'Истекло время ожидания запуска VPN (45 с)',
   'ERR-STALE': 'Служба перестала обновлять статус (процесс мог умереть на SB-021)',
   'ERR-TUN-TRAFFIC': 'Туннель поднят, но трафик через прокси не проходит',
+  'ERR-CLASH-API': 'Внутренняя проверка Clash API недоступна (узел может быть жив)',
   'ERR-PERMISSION': 'Системное разрешение VPN не выдано',
   'ERR-NODE-DEAD': 'Узел мёртв на уровне протокола (TCP отвечает, VLESS — нет)',
   'ERR-CONFIG': 'Ошибка конфигурации sing-box',
@@ -168,12 +182,14 @@ const CONNECT_STEPS = [
 ];
 let connectStepState = -2;
 let lastLoggedPhaseCode = '';
+let connectUiActive = false;
 function connectStepIndexForCode(code) {
   if (!code) return -1;
   for (let i = 0; i < CONNECT_STEPS.length; i++) if (CONNECT_STEPS[i].codes.includes(code)) return i;
   return -1;
 }
 function showConnectStages() {
+  connectUiActive = true;
   const hero = document.querySelector('.home-hero');
   if (hero) hero.classList.add('is-connecting');
   const orb = document.getElementById('statusOrb');
@@ -183,7 +199,7 @@ function showConnectStages() {
     panel.hidden = false;
     connectStepState = -99;
     const list = document.getElementById('connectSteps');
-    if (list) list.innerHTML = CONNECT_STEPS.map((step, i) => `<li data-step="${i}"><span class="step-dot"></span><span>${escapeHtml(step.label)}</span></li>`).join('');
+    if (list) list.innerHTML = CONNECT_STEPS.map((step, i) => `<li data-step="${i}"><span class="step-dot">${i + 1}</span><span>${escapeHtml(step.label)}</span></li>`).join('');
   }
   lastLoggedPhaseCode = '';
   renderConnectStage(-1);
@@ -199,6 +215,10 @@ function renderConnectStage(index) {
   });
   const bar = document.getElementById('connectProgressBar');
   if (bar) bar.style.width = `${Math.max(0, Math.min(100, ((index + 1) / CONNECT_STEPS.length) * 100))}%`;
+  if (connectUiActive && index >= 0 && index < CONNECT_STEPS.length) {
+    const ct = document.getElementById('connectText');
+    if (ct) ct.textContent = `Этап ${index + 1}/${CONNECT_STEPS.length} · ${CONNECT_STEPS[index].label.split(' (')[0]}`;
+  }
 }
 function setConnectStage(code, phaseLabel) {
   const index = connectStepIndexForCode(code);
@@ -215,10 +235,22 @@ function finishConnectStages(ok) {
   const orb = document.getElementById('statusOrb');
   if (orb) orb.classList.remove('connecting');
   const panel = document.getElementById('connectStages');
+  connectUiActive = false;
   if (ok) {
     renderConnectStage(CONNECT_STEPS.length);
-    setTimeout(() => { if (panel) panel.hidden = true; }, 1800);
-  } else if (panel) panel.hidden = true;
+    setTimeout(() => { if (panel) panel.hidden = true; }, 2200);
+  } else if (panel) {
+    // Оставляем панель видимой и помечаем упавший этап, чтобы было видно,
+    // на чём именно оборвалось подключение; панель пересоберётся при
+    // следующей попытке или скроется при отключении.
+    const active = document.querySelector('#connectSteps li.is-active');
+    if (active) {
+      active.classList.remove('is-active');
+      active.classList.add('is-failed');
+      const dot = active.querySelector('.step-dot');
+      if (dot) dot.textContent = '✗';
+    }
+  }
 }
 
 /* --- Обход белых списков: GitHub rule-sets (SagerNet) --- */
@@ -1439,6 +1471,7 @@ async function disconnectNativeVpn() {
     $('#connectText').textContent = 'Подключить';
     $('#connectButton').classList.remove('is-connected');
     addConnectLog('VPN отключён пользователем', 'ok');
+    { const stagesPanel = document.getElementById('connectStages'); if (stagesPanel) stagesPanel.hidden = true; }
     showToast(`${engineName} отключён; приложения идут напрямую`);
   } catch (error) { reportError(error, 'Не удалось отключить VPN', activeVpnEngine === 'singbox' ? 'sing-box' : 'wireguard'); }
 }
@@ -1586,11 +1619,12 @@ function boolParam(value) { return /^(1|true|yes)$/i.test(String(value || '')); 
 function proxyUriToOutbound(uri) {
   const raw = String(uri || '').trim();
   const scheme = raw.slice(0, raw.indexOf('://')).toLowerCase();
-  if (scheme === 'vmess') {
+  if (scheme === 'vmess' && !raw.includes('@')) {
     const payload = JSON.parse(decodeBase64Text(raw.slice(raw.indexOf('://') + 3).split('#')[0]));
     const outbound = { type: 'vmess', tag: 'proxy', server: payload.add, server_port: Number(payload.port), uuid: payload.id, alter_id: Number(payload.aid || 0), security: payload.scy || 'auto' };
     if (/^(tls|true)$/i.test(payload.tls || '')) outbound.tls = { enabled: true, server_name: payload.sni || payload.host || payload.add, insecure: false };
     if (payload.net === 'ws') outbound.transport = { type: 'ws', path: payload.path || '/', headers: payload.host ? { Host: payload.host } : {} };
+    else if (payload.net === 'httpupgrade') outbound.transport = { type: 'httpupgrade', path: payload.path || '/', headers: payload.host ? { Host: payload.host } : {} };
     else if (payload.net === 'grpc') outbound.transport = { type: 'grpc', service_name: payload.path || '' };
     return outbound;
   }
@@ -1623,6 +1657,7 @@ function proxyUriToOutbound(uri) {
     const alpn = queryValue(params, 'alpn'); if (alpn) value.alpn = alpn.split(',').map(x => x.trim()).filter(Boolean);
     const fp = queryValue(params, 'fp', 'fingerprint'); if (fp) value.utls = { enabled: true, fingerprint: fp };
     if (security === 'reality') value.reality = { enabled: true, public_key: queryValue(params, 'pbk', 'publicKey'), short_id: queryValue(params, 'sid', 'shortId') };
+    if (security === 'reality' && !value.utls) value.utls = { enabled: true, fingerprint: 'chrome' };
     return value;
   };
   const transport = () => {
@@ -1630,6 +1665,7 @@ function proxyUriToOutbound(uri) {
     if (network === 'ws') { const item = { type: 'ws', path: queryValue(params, 'path') || '/' }; const h = queryValue(params, 'host'); if (h) item.headers = { Host: h }; return item; }
     if (network === 'grpc') return { type: 'grpc', service_name: queryValue(params, 'serviceName', 'service_name') };
     if (network === 'http' || network === 'h2') return { type: 'http', path: queryValue(params, 'path') || '/', host: queryValue(params, 'host').split(',').filter(Boolean) };
+    if (network === 'httpupgrade') { const item = { type: 'httpupgrade', path: queryValue(params, 'path') || '/' }; const h = queryValue(params, 'host'); if (h) item.headers = { Host: h }; return item; }
     return null;
   };
   if (scheme === 'vless' || scheme === 'vmess') {
@@ -1729,8 +1765,8 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
     log: { level: 'warn' },
     dns: {
       servers: [
-        { type: 'tls', tag: 'remote-dns', server: '1.1.1.1', detour: 'proxy' },
-        { type: 'tls', tag: 'bootstrap-dns', server: '1.1.1.1', detour: 'direct' }
+        { type: 'https', tag: 'remote-dns', server: '1.1.1.1', path: '/dns-query', detour: 'proxy' },
+        { type: 'https', tag: 'bootstrap-dns', server: '1.1.1.1', path: '/dns-query', detour: 'direct' }
       ],
       rules: bootstrapDomains.length ? [{ domain: bootstrapDomains, action: 'route', server: 'bootstrap-dns' }] : [],
       final: 'remote-dns',
@@ -2022,10 +2058,13 @@ async function connectCatalogNode(nodeId) {
     // (generate_204 через прокси по Clash API). Мёртвый бесплатный узел часто
     // отвечает на TCP, но не работает на уровне VLESS: без этой проверки
     // приложения бесконечно «подключаются», а sing-box рапортует SUCCESS.
-    const tunnelDelay = await verifyTunnelDelay();
+    const tunnelCheck = await verifyTunnelDelay(failoverOutbounds.map(outbound => outbound.tag));
+    const tunnelDelay = tunnelCheck.delay;
     lastTunnelDelayMs = tunnelDelay;
     finishConnectStages(true);
-    addConnectLog(tunnelDelay ? `Туннель работает, задержка через прокси: ${tunnelDelay} мс` : 'Туннель поднят, но проверка трафика через прокси не пройдена', tunnelDelay ? 'ok' : 'error', tunnelDelay ? '' : 'ERR-TUN-TRAFFIC');
+    tunnelCheck.attempts.filter(attempt => !attempt.ok).forEach(attempt => addConnectLog(`Проверка ${attempt.tag}: ${attempt.httpStatus ? 'HTTP ' + attempt.httpStatus : 'нет ответа'} ${String(attempt.error || attempt.body || '').slice(0, 160)}`, 'warn', tunnelCheck.clashReachable ? 'ERR-TUN-TRAFFIC' : 'ERR-CLASH-API'));
+    if (tunnelCheck.aliveTag) addConnectLog(`Живой узел найден: ${tunnelCheck.aliveTag} (${tunnelDelay} мс)`, 'ok');
+    addConnectLog(tunnelDelay ? `Туннель работает, задержка через прокси: ${tunnelDelay} мс` : 'Туннель поднят, но проверка трафика через прокси не пройдена', tunnelDelay ? 'ok' : 'error', tunnelDelay ? '' : (tunnelCheck.clashReachable ? 'ERR-TUN-TRAFFIC' : 'ERR-CLASH-API'));
     activeVpnEngine = 'singbox';
     routeVpnActive = true;
     renderRouteProfileState();
@@ -2047,10 +2086,10 @@ async function connectCatalogNode(nodeId) {
     });
     if (!tunnelDelay) {
       notifyUser({
-        severity: 'error', code: 'ERR-TUN-TRAFFIC', title: 'Туннель поднят, но трафик не идёт',
+        severity: 'error', code: tunnelCheck.clashReachable ? 'ERR-TUN-TRAFFIC' : 'ERR-CLASH-API', title: 'Туннель поднят, но трафик не идёт',
         message: 'sing-box запущен и VPN-интерфейс создан, но проверка через прокси (generate_204) не пройдена. Чаще всего такой бесплатный узел мёртв на уровне протокола: TCP-порт отвечает, а VLESS-соединение не устанавливается. Либо у узла не работает DNS. Попробуйте подключить другой узел кнопкой «Подключить через sing-box» у другого узла в каталоге.',
         source: 'sing-box',
-        details: { Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`, 'Приложений через VPN': includedApplications.length, ...(engineStatus.tunDiag ? { TUN: String(engineStatus.tunDiag).slice(0, 600) } : {}) }
+        details: { Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`, 'Приложений через VPN': includedApplications.length, 'Проверка Clash API': tunnelCheck.attempts.map(attempt => attempt.tag + ': ' + (attempt.ok ? attempt.delay + 'мс' : (attempt.httpStatus ? 'HTTP ' + attempt.httpStatus : String(attempt.error || 'нет ответа').slice(0, 60)))).join('; ').slice(0, 500), ...(engineStatus.tunDiag ? { TUN: String(engineStatus.tunDiag).slice(0, 600) } : {}) }
       });
     }
   } catch (error) {
