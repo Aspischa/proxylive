@@ -36,15 +36,36 @@ public class ProxyLiveApplication extends Application {
         try {
             Libbox.touch();
             appendWarmupLog("touch-ok");
-            // Also construct a throwaway SetupOptions here: the first __New
-            // native call must happen exactly once, serialized on this main
-            // thread, never racing a worker thread during connect (SB-021).
-            Object probe = new io.nekohasekai.libbox.SetupOptions();
-            appendWarmupLog("setupoptions-ok ref=" + System.identityHashCode(probe));
-            Log.i(TAG, "libbox warm-up complete (main thread)");
         } catch (Throwable error) {
             appendWarmupLog("touch-failed: " + error);
-            Log.e(TAG, "libbox warm-up failed; startup will retry on connect", error);
+            Log.e(TAG, "libbox touch failed; startup will retry on connect", error);
+            return;
+        }
+        // Probe SetupOptions construction off the main thread: on some
+        // devices (ColorOS/Android 16) the first native constructor call
+        // wedges forever, and wedging the Application main thread would
+        // prevent the :singbox service from ever starting. The probe runs
+        // on a daemon thread with a timeout; its outcome is logged either
+        // way so diagnostics show whether construction works at all.
+        Thread probe = new Thread(() -> {
+            try {
+                Object created = new io.nekohasekai.libbox.SetupOptions();
+                appendWarmupLog("setupoptions-ok ref=" + System.identityHashCode(created));
+            } catch (Throwable error) {
+                appendWarmupLog("setupoptions-failed: " + error);
+                Log.e(TAG, "libbox SetupOptions probe failed", error);
+            }
+        }, "libbox-setupoptions-probe");
+        probe.setDaemon(true);
+        probe.start();
+        try {
+            probe.join(3000);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+        if (probe.isAlive()) {
+            appendWarmupLog("setupoptions-timeout after 3000ms");
+            Log.w(TAG, "libbox SetupOptions probe timed out; continuing Application start");
         }
     }
 

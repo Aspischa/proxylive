@@ -224,32 +224,39 @@ jobs:
           fi
           echo "::notice title=APK signatures after normalization::$(grep '^Verified using' apk-signatures-normalized.txt | paste -sd'|' -)"
           echo "Signing block normalized and re-verified for $APK"
-      - name: Sign old-style variant (hand-built V1+V2+V3)
-        id: oldstyle
+      - name: Sign test variants (hand-built layouts)
+        id: variants
         continue-on-error: true
         run: |
           set -o pipefail
           UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
           BASE=android/app/build/outputs/apk/release/app-release-oldbase.apk
-          OLDSTYLE=android/app/build/outputs/apk/release/app-release-oldstyle.apk
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIGNER" ] || [ -z "$ZIPALIGN" ]; then echo "::error title=Old-style tools missing::apksigner=$APKSIGNER zipalign=$ZIPALIGN"; exit 1; fi
+          if [ -z "$APKSIGNER" ] || [ -z "$ZIPALIGN" ]; then echo "::error title=Variant tools missing::apksigner=$APKSIGNER zipalign=$ZIPALIGN"; exit 1; fi
           "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$BASE"
           pip install --quiet --break-system-packages cryptography 2>/dev/null || pip install --quiet cryptography
-          if ! python3 scripts/python_sign_apk.py --input "$BASE" --output "$OLDSTYLE" --keystore signing/proxylive-release.p12 2>&1 | tee oldstyle-sign.log; then
-            echo "::error title=Old-style signing failed::$(tail -c 1200 oldstyle-sign.log | tr '\n\r' '  ' | sed 's/%/%25/g')"
-            exit 1
-          fi
-          python3 scripts/normalize_apk.py "$OLDSTYLE"
-          "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$OLDSTYLE" 2>&1 | tee apk-signatures-oldstyle.txt || { echo "::error title=Old-style apksigner verify failed::$(tail -c 1500 apk-signatures-oldstyle.txt | tr '\n\r' '  ' | sed 's/%/%25/g')"; exit 1; }
-          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures-oldstyle.txt || { echo "::error title=Old-style v1 failed::"; exit 1; }
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures-oldstyle.txt || { echo "::error title=Old-style v2 failed::"; exit 1; }
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures-oldstyle.txt || { echo "::error title=Old-style v3 failed::"; exit 1; }
-          "$ZIPALIGN" -c -v 4 "$OLDSTYLE" >/dev/null || { echo "::error title=Old-style zipalign failed::"; exit 1; }
-          echo "::notice title=Old-style APK verification::$(grep '^Verified using' apk-signatures-oldstyle.txt | paste -sd'|' -)"
-          echo "Old-style variant signed and verified: $OLDSTYLE"
+          mkdir -p variants-out
+          sign_variant() {
+            vname="$1"; shift
+            vout="variants-out/Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-${vname}.apk"
+            if ! python3 scripts/python_sign_apk.py --input "$BASE" --output "$vout" --keystore signing/proxylive-release.p12 "$@" 2>&1 | tee "sign-${vname}.log"; then
+              echo "::error title=Variant ${vname} signing failed::$(tail -c 800 "sign-${vname}.log" | tr '\n\r' '  ' | sed 's/%/%25/g')"
+              return 0
+            fi
+            echo "::notice title=Variant ${vname} signed::ok"
+            "$APKSIGNER" verify --min-sdk-version 23 --verbose "$vout" > "verify-${vname}.txt" 2>&1 || true
+            echo "::notice title=Variant ${vname} apksigner verify::$(grep '^Verified using' "verify-${vname}.txt" | paste -sd'|' -)"
+            cp "$vout" /tmp/variant-check.apk
+            python3 scripts/normalize_apk.py /tmp/variant-check.apk > "forensic-${vname}.txt" 2>&1 || true
+            echo "::notice title=Variant ${vname} forensic::$(grep '^::notice' "forensic-${vname}.txt" | head -1 | sed 's/^.*:://')"
+          }
+          sign_variant v3old --v3-format old
+          sign_variant v2only --schemes v1v2
+          sign_variant v3oldalign --v3-format old --align-block-start --padding-pair --v2-trailing-u32
+          ls -la variants-out
+
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
@@ -274,12 +281,12 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
-      - name: Publish old-style APK artifact
-        if: steps.oldstyle.outcome == 'success'
+      - name: Publish variants artifact
+        if: steps.variants.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
-          name: live-tg-proxy-oldstyle-apk
-          path: android/app/build/outputs/apk/release/app-release-oldstyle.apk
+          name: live-tg-proxy-variants
+          path: variants-out/Live-TG-Proxy-build-*.apk
           if-no-files-found: error
           retention-days: 14
       - name: Package corresponding source
@@ -308,15 +315,13 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: live-tg-proxy-source
-      - name: Download old-style APK (optional)
+      - name: Download test variants (optional)
         continue-on-error: true
         uses: actions/download-artifact@v5
         with:
-          name: live-tg-proxy-oldstyle-apk
+          name: live-tg-proxy-variants
       - name: Prepare build assets
-        run: |
-          cp app-release.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-release.apk"
-          if [ -f app-release-oldstyle.apk ]; then cp app-release-oldstyle.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-oldstyle.apk"; fi
+        run: cp app-release.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-release.apk"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -330,7 +335,7 @@ jobs:
 
             Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            An additional `-oldstyle.apk` asset may be attached: identical app code signed with a hand-built old-format V1+V2+V3 layout (no verity padding), for install testing on devices that reject modern apksig signing blocks.
+            Additional `-v3old.apk`, `-v2only.apk` and `-v3oldalign.apk` assets may be attached: identical app code signed with hand-built layout variants, for install testing on devices that reject modern apksig signing blocks (e.g. ColorOS). The main `-release.apk` remains the default for other devices.
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz

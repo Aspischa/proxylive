@@ -1356,7 +1356,7 @@ async function connectCatalogNode(nodeId) {
         const statusUpdatedAt = Number(engineStatus.updatedAt || 0);
         // Ignore a stale "disconnected" written before this attempt (previous
         // session) while the service is still starting up.
-        if (statusUpdatedAt && statusUpdatedAt < attemptStart - 2000) continue;
+        if (!statusUpdatedAt || statusUpdatedAt < attemptStart - 2000) continue;
         throw new Error(engineStatus.error || 'Android остановил VPN-службу до установления туннеля. Разрешение VPN при этом могло быть уже выдано — подробности и фаза остановки смотрите в отчёте для диагностики ниже.');
       }
     }

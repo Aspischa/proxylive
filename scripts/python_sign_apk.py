@@ -167,31 +167,42 @@ def rsa_sign(key, data):
     return key.sign(data, asym_padding.PKCS1v15(), hashes.SHA256())
 
 
-def build_scheme_block(scheme, content_digest, cert_der, pubkey_der, sign_fn):
+def build_scheme_block(scheme, content_digest, cert_der, pubkey_der, sign_fn,
+                       v3_old=False, v3_min_sdk=V3_MIN_SDK, v2_trailing_u32=False):
     digests_seq = lp(struct.pack("<I", ALGO_SHA256_RSA) + lp(content_digest))
     certs_seq = lp(cert_der)
     if scheme == 2:
         attr_pair = struct.pack("<II", STRIPPING_PROTECTION_ATTR_ID, 3)
         attrs = lp(attr_pair)
         signed_data = lp(digests_seq) + lp(certs_seq) + lp(attrs)
+        if v2_trailing_u32:
+            signed_data += struct.pack("<I", 0)
         signature = sign_fn(signed_data)
         signatures_seq = lp(struct.pack("<I", ALGO_SHA256_RSA) + lp(signature))
         signer = lp(signed_data) + lp(signatures_seq) + lp(pubkey_der)
         block_id = V2_BLOCK_ID
     else:
-        signed_data = (
-            lp(digests_seq) + lp(certs_seq)
-            + struct.pack("<II", V3_MIN_SDK, INT_MAX)
-            + struct.pack("<I", 0)
-        )
-        signature = sign_fn(signed_data)
-        signatures_seq = lp(struct.pack("<I", ALGO_SHA256_RSA) + lp(signature))
-        signer = (
-            lp(signed_data)
-            + struct.pack("<II", V3_MIN_SDK, INT_MAX)
-            + lp(signatures_seq)
-            + lp(pubkey_der)
-        )
+        if v3_old:
+            # Pre-rotation v3 format (apksig <= 7.2 era): no min/max SDK
+            # fields in signed_data or in the signer entry.
+            signed_data = lp(digests_seq) + lp(certs_seq) + lp(b"")
+            signature = sign_fn(signed_data)
+            signatures_seq = lp(struct.pack("<I", ALGO_SHA256_RSA) + lp(signature))
+            signer = lp(signed_data) + lp(signatures_seq) + lp(pubkey_der)
+        else:
+            signed_data = (
+                lp(digests_seq) + lp(certs_seq)
+                + struct.pack("<II", v3_min_sdk, INT_MAX)
+                + struct.pack("<I", 0)
+            )
+            signature = sign_fn(signed_data)
+            signatures_seq = lp(struct.pack("<I", ALGO_SHA256_RSA) + lp(signature))
+            signer = (
+                lp(signed_data)
+                + struct.pack("<II", v3_min_sdk, INT_MAX)
+                + lp(signatures_seq)
+                + lp(pubkey_der)
+            )
         block_id = V3_BLOCK_ID
     value = lp(lp(signer))
     pair = struct.pack("<Q", len(value) + 4) + struct.pack("<I", block_id) + value
@@ -204,6 +215,15 @@ def main():
     parser.add_argument("--output", required=True)
     parser.add_argument("--keystore", required=True)
     parser.add_argument("--password-env", default="RELEASE_STORE_PASSWORD")
+    parser.add_argument("--v3-format", choices=["new", "old"], default="new")
+    parser.add_argument("--schemes", choices=["v1v2v3", "v1v2"], default="v1v2v3")
+    parser.add_argument("--align-block-start", action="store_true",
+                        help="zero-pad before the signing block to a 4096 boundary")
+    parser.add_argument("--padding-pair", action="store_true",
+                        help="add verity padding pair so block size is a 4096 multiple")
+    parser.add_argument("--v2-trailing-u32", action="store_true",
+                        help="append trailing u32(0) to v2 signed_data (modern apksig)")
+    parser.add_argument("--v3-min-sdk", type=int, default=V3_MIN_SDK)
     args = parser.parse_args()
 
     password = os.environ[args.password_env].encode()
@@ -281,6 +301,8 @@ def main():
         new_cd_records.append(make_cd_record(
             records[0]["raw"], name, crc, len(compressed), len(content), lfh_off))
 
+    if args.align_block_start:
+        entries_section += b"\0" * ((-len(entries_section)) % 4096)
     cd_bytes = b"".join(r["raw"] for r in records) + b"".join(new_cd_records)
     block_start = len(entries_section)
     new_count = len(records) + len(meta_entries)
@@ -296,9 +318,26 @@ def main():
     digest = chunked_sha256([bytes(entries_section), cd_bytes, make_eocd(block_start)])
 
     sign_fn = lambda blob: rsa_sign(key, blob)  # noqa: E731
-    v2_pair = build_scheme_block(2, digest, cert_der, pubkey_der, sign_fn)
-    v3_pair = build_scheme_block(3, digest, cert_der, pubkey_der, sign_fn)
-    block_body = v2_pair + v3_pair
+    v2_pair = build_scheme_block(
+        2, digest, cert_der, pubkey_der, sign_fn,
+        v2_trailing_u32=args.v2_trailing_u32)
+    block_body = v2_pair
+    if args.schemes == "v1v2v3":
+        v3_pair = build_scheme_block(
+            3, digest, cert_der, pubkey_der, sign_fn,
+            v3_old=(args.v3_format == "old"), v3_min_sdk=args.v3_min_sdk)
+        block_body += v3_pair
+    if args.padding_pair:
+        total_wo = 8 + len(block_body) + 24
+        pad = (-total_wo) % 4096
+        if pad:
+            if pad < 12:
+                pad += 4096
+            block_body += (
+                struct.pack("<Q", pad - 8)
+                + struct.pack("<I", 0x42726577)
+                + b"\0" * (pad - 12)
+            )
     block_total = 8 + len(block_body) + 24
     block = (
         struct.pack("<Q", block_total - 8)
