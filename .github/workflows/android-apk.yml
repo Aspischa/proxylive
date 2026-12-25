@@ -81,12 +81,22 @@ jobs:
       - name: Verify APK signatures (V1+V2+V3)
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
-          echo "Using $APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee apk-signatures.txt
-          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures.txt
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures.txt
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures.txt
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "::error title=apksigner not found::No executable apksigner under $SDK_ROOT/build-tools (ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT)"
+            exit 1
+          fi
+          echo "Using $APKSIGNER (SDK: $SDK_ROOT)"
+          fail_verify() {
+            SUMMARY="$(grep '^Verified using' apk-signatures.txt 2>/dev/null | paste -sd'|' -)"
+            echo "::error title=APK signature verification failed::$1 :: apksigner said: $SUMMARY"
+            exit 1
+          }
+          "$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1 | tee apk-signatures.txt || fail_verify "apksigner verify exited non-zero"
+          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures.txt || fail_verify "v1 (JAR) signing not verified"
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures.txt || fail_verify "v2 signing not verified"
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures.txt || fail_verify "v3 signing not verified"
           echo "V1+V2+V3 signing verified for $APK"
       - name: Expose Gradle diagnostics
         if: failure()
