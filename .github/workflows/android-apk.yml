@@ -99,6 +99,15 @@ jobs:
           test -f "$UNSIGNED"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          # Pin the signer to build-tools 34.0.0 when available: the newest
+          # apksigner on the runner emits signing-block features (extra
+          # signature algorithms / block padding) that some on-device
+          # verifiers (MT Manager) reject with «Ошибка проверки», even
+          # though apksigner itself verifies the result. The older signer
+          # produces the conventional V1+V2+V3 layout those verifiers accept.
+          PINNED_APKSIGNER="$SDK_ROOT/build-tools/34.0.0/apksigner"
+          if [ -x "$PINNED_APKSIGNER" ]; then APKSIGNER="$PINNED_APKSIGNER"; fi
+          echo "Signing with apksigner: $APKSIGNER"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
           if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ] || [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
             echo "::error title=Signing tools not found::apksigner=$APKSIGNER zipalign=$ZIPALIGN SDK=$SDK_ROOT"
@@ -154,6 +163,31 @@ jobs:
           echo "::notice title=APK signature schemes (minSdk 23 verify)::$(grep '^Verified using' apk-signatures-v1.txt | paste -sd'|' -)"
           echo "::notice title=APK signer certificate::$(grep -E '^(Signer #1 certificate (DN|SHA-256 digest))' apk-signatures.txt | paste -sd'|' -)"
           echo "::notice title=APK META-INF signatures::$(unzip -l "$APK" | grep -E 'META-INF/.*\.(SF|RSA|DSA|EC|MF)$' | awk '{print $NF}' | paste -sd' ' -)"
+          # Diagnostic (never fails the build): list signing-block pair IDs so
+          # unexpected block features (padding pairs etc.) are visible in CI.
+          BLOCK_PAIRS="$(python3 - "$APK" <<'PY'
+          import struct, sys
+          data = open(sys.argv[1], 'rb').read()
+          eocd = data.rfind(b'PK\x05\x06')
+          cd_off = struct.unpack_from('<I', data, eocd + 16)[0]
+          footer = data[cd_off - 24:cd_off]
+          size = struct.unpack('<Q', footer[:8])[0]
+          magic_ok = footer[8:] == b'APK Sig Block 42'
+          ids = []
+          if magic_ok:
+              pos = cd_off - size
+              end = cd_off - 24
+              while pos + 12 <= end:
+                  plen = struct.unpack_from('<Q', data, pos)[0]
+                  pid = struct.unpack_from('<I', data, pos + 8)[0]
+                  ids.append(hex(pid))
+                  if plen < 4:
+                      break
+                  pos += 8 + plen
+          print(f"blocksize={size} magic_ok={magic_ok} pairs={','.join(ids)}")
+          PY
+          )" || BLOCK_PAIRS="parse failed"
+          echo "::notice title=APK signing block::${BLOCK_PAIRS}"
       - name: Expose Gradle diagnostics
         if: failure()
         run: |

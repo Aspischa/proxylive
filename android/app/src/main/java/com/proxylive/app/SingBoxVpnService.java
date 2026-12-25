@@ -31,6 +31,9 @@ import io.nekohasekai.libbox.StringIterator;
 import io.nekohasekai.libbox.TunOptions;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.atomic.AtomicReference;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
@@ -86,6 +89,7 @@ public class SingBoxVpnService extends VpnService {
         phaseStartMs = System.currentTimeMillis();
         lastWatchdogDumpMs = 0L;
         Log.i(TAG, "startup phase " + code + ": " + label);
+        appendTrail(code + " " + label);
         publishState("connecting", code + " · " + label);
     }
 
@@ -101,42 +105,108 @@ public class SingBoxVpnService extends VpnService {
                 // Sleep first: the startup thread may not have been started yet
                 // when this watchdog is created (isAlive() race).
                 try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
-                if (!thread.isAlive()) return;
-                if (!"connecting".equals(state)) return;
-                long now = System.currentTimeMillis();
-                long reference = Math.max(phaseStartMs, lastWatchdogDumpMs);
-                if (reference == 0L || now - reference < 8000) continue;
-                long stuckMs = now - phaseStartMs;
+                try {
+                    if (!thread.isAlive()) return;
+                    if (!"connecting".equals(state)) return;
+                    long now = System.currentTimeMillis();
+                    long reference = Math.max(phaseStartMs, lastWatchdogDumpMs);
+                    if (reference == 0L || now - reference < 8000) continue;
+                    long stuckMs = now - phaseStartMs;
+                    // Heartbeat first, without capturing the stack: capturing the
+                    // stack of a thread wedged in native code can block the caller,
+                    // and a blocked prefs publishState must not stop the halt
+                    // guarantee below either. Every risky step runs with a timeout
+                    // on a child thread, and the dump also goes to a plain file.
+                    String heartbeat = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000)
+                            + "с на фазе, поток " + thread.getName() + " (снимаю стек…)";
+                    Log.e(TAG, "startup stuck: " + heartbeat);
+                    publishQuietlyWithTimeout("connecting", heartbeat);
+                    String captured = captureStackWithTimeout(thread);
+                    String detail = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000)
+                            + "с на фазе, поток " + thread.getName() + ":\n" + captured;
+                    writeDumpFile(detail);
+                    appendTrail("WATCHDOG " + startupPhaseCode + " stuckMs=" + stuckMs);
+                    if (stuckMs >= 30000) {
+                        // The startup thread is wedged and keeps LIBBOX_SETUP_LOCK,
+                        // so every later connect attempt would block behind it
+                        // forever. The dump is already on disk (watchdog-dump.txt,
+                        // surfaced by the plugin status call); halt this
+                        // (:singbox) process so the next attempt starts clean.
+                        publishQuietlyWithTimeout("error", truncateDetail(detail));
+                        Runtime.getRuntime().halt(70);
+                        return;
+                    }
+                    publishQuietlyWithTimeout("connecting", truncateDetail(detail));
+                    lastWatchdogDumpMs = System.currentTimeMillis();
+                } catch (Throwable loopError) {
+                    Log.e(TAG, "watchdog iteration failed", loopError);
+                    if (System.currentTimeMillis() - phaseStartMs >= 30000
+                            && "connecting".equals(state)) {
+                        Runtime.getRuntime().halt(70);
+                        return;
+                    }
+                }
+            }
+        }, "singbox-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
+    }
+
+    private String truncateDetail(String detail) {
+        return detail.length() > 1800 ? detail.substring(0, 1800) : detail;
+    }
+
+    /** Best-effort status publish: a wedged prefs commit must never block the watchdog thread. */
+    private void publishQuietlyWithTimeout(final String nextState, final String error) {
+        Thread publisher = new Thread(() -> {
+            try { publishState(nextState, error); } catch (Throwable ignored) { }
+        }, "singbox-publish");
+        publisher.setDaemon(true);
+        publisher.start();
+        try { publisher.join(1500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+    }
+
+    /** Stack capture on a child thread with a timeout: capturing a thread stuck in native code can block. */
+    private String captureStackWithTimeout(final Thread thread) {
+        final AtomicReference<String> captured = new AtomicReference<>();
+        Thread capturer = new Thread(() -> {
+            try {
                 StringBuilder dump = new StringBuilder();
                 for (StackTraceElement frame : thread.getStackTrace()) {
                     if (dump.length() > 0) dump.append("\n");
                     dump.append("at ").append(frame.toString());
                     if (dump.length() > 1500) break;
                 }
-                String detail = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000) + "с на фазе, поток " + thread.getName() + ":\n" + dump;
-                Log.e(TAG, "startup stuck: " + detail);
-                String published = detail.length() > 1800 ? detail.substring(0, 1800) : detail;
-                if (stuckMs >= 30000) {
-                    // The startup thread is wedged and keeps LIBBOX_SETUP_LOCK,
-                    // so every later connect attempt would block behind it
-                    // forever. Publish the dump as a terminal error and halt
-                    // this (:singbox) process so the next attempt starts clean;
-                    // the UI process reads the published error (with the stack
-                    // dump) from the shared status prefs and shows it.
-                    publishState("error", published);
-                    Thread halter = new Thread(() -> {
-                        try { Thread.sleep(800); } catch (InterruptedException ignored) { }
-                        Runtime.getRuntime().halt(70);
-                    }, "singbox-halter");
-                    halter.start();
-                    return;
-                }
-                publishState("connecting", published);
-                lastWatchdogDumpMs = System.currentTimeMillis();
+                captured.set(dump.length() == 0 ? "(пустой стек)" : dump.toString());
+            } catch (Throwable captureError) {
+                captured.set("(стек не снялся: " + captureError + ")");
             }
-        }, "singbox-watchdog");
-        watchdog.setDaemon(true);
-        watchdog.start();
+        }, "singbox-stackcap");
+        capturer.setDaemon(true);
+        capturer.start();
+        try { capturer.join(2500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        String value = captured.get();
+        return value == null ? "(стек недоступен: поток в нативном коде)" : value;
+    }
+
+    /** Append-only startup phase trail on disk; the plugin status call surfaces its tail to the UI. */
+    private void appendTrail(String line) {
+        try {
+            File trail = new File(getFilesDir(), "startup-trail.log");
+            if (trail.length() > 16384) trail.delete();
+            try (FileOutputStream out = new FileOutputStream(trail, true)) {
+                out.write((System.currentTimeMillis() + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void writeDumpFile(String detail) {
+        try {
+            File dump = new File(getFilesDir(), "watchdog-dump.txt");
+            try (FileOutputStream out = new FileOutputStream(dump, false)) {
+                out.write(detail.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
     }
 
     @Override
@@ -189,6 +259,7 @@ public class SingBoxVpnService extends VpnService {
         }
         stopping = false;
         publishPhase("SB-000", "Запуск службы sing-box");
+        try { new File(getFilesDir(), "watchdog-dump.txt").delete(); } catch (Throwable ignored) { }
         final String finalConfig = config;
         // gomobile/Go calls on a plain thread can hit the Android goroutine
         // stack limitation (golang/go#68760); give the startup thread a large

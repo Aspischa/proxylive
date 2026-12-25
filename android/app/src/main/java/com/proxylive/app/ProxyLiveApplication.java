@@ -7,7 +7,10 @@ import android.util.Log;
 import io.nekohasekai.libbox.Libbox;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.FileReader;
+import java.nio.charset.StandardCharsets;
 
 /**
  * Warms up gomobile/libbox class initialization on the main thread of the
@@ -16,15 +19,11 @@ import java.io.FileReader;
  * <p>Generated gomobile classes cross-call each other's {@code <clinit>}:
  * every bound class calls {@code Libbox.touch()} from its static initializer,
  * and {@code Libbox}'s own initializer loads Seq/gojni and runs native
- * {@code _init}. If the VPN startup thread initializes one class (e.g.
- * {@code SetupOptions}, phase SB-021) while another thread initializes a
- * different libbox class, the two threads can wait on each other's class
- * initialization locks forever — the connect attempt then hangs at SB-021
- * indefinitely, and the wedged thread also keeps the libbox setup lock, so
- * every retry hangs too. Serializing the whole initialization here, once,
- * on the main thread (which runs before the service and its worker threads
- * in this process) turns every later first-touch into a no-op. This is the
- * same guard other gomobile apps use against class-init races at startup.
+ * {@code _init}. Serializing that whole initialization here, once, on the
+ * main thread (which runs before the service and its worker threads in this
+ * process) turns every later first-touch into a no-op. Progress is appended
+ * to {@code warmup.log} in the app files dir so a hang or failure here is
+ * visible in diagnostics instead of being silent.
  */
 public class ProxyLiveApplication extends Application {
     private static final String TAG = "LiveTGProxyApp";
@@ -33,15 +32,25 @@ public class ProxyLiveApplication extends Application {
     public void onCreate() {
         super.onCreate();
         if (!isSingBoxProcess()) return;
+        appendWarmupLog("start");
         try {
             Libbox.touch();
-            Class.forName("io.nekohasekai.libbox.SetupOptions");
-            Log.i(TAG, "libbox class initialization complete (main thread)");
+            appendWarmupLog("touch-ok");
+            Log.i(TAG, "libbox warm-up complete (main thread)");
         } catch (Throwable error) {
-            // Non-fatal: the connect path retries initialization under its
-            // own lock and watchdog, with the stack dump surfaced to the user.
+            appendWarmupLog("touch-failed: " + error);
             Log.e(TAG, "libbox warm-up failed; startup will retry on connect", error);
         }
+    }
+
+    private void appendWarmupLog(String line) {
+        try {
+            File log = new File(getFilesDir(), "warmup.log");
+            if (log.length() > 8192) log.delete();
+            try (FileOutputStream out = new FileOutputStream(log, true)) {
+                out.write((System.currentTimeMillis() + " " + line + "\n").getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
     }
 
     private boolean isSingBoxProcess() {

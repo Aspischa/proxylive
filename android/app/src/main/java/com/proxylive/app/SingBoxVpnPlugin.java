@@ -23,7 +23,9 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import org.json.JSONArray;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -374,9 +376,36 @@ public class SingBoxVpnPlugin extends Plugin {
             state = "disconnected";
             error = "VPN-служба остановилась; нажмите подключение ещё раз.";
         }
+        if (error != null && !error.isEmpty()) {
+            // Surface the on-disk startup trail and watchdog dump: the shared
+            // prefs alone can lag behind a wedged native thread, the files
+            // written by the service process cannot. Same-app files are
+            // readable here (same UID, cross-process).
+            StringBuilder enriched = new StringBuilder(error);
+            String trail = readTail(new File(getContext().getFilesDir(), "startup-trail.log"), 1200).trim();
+            if (!trail.isEmpty()) enriched.append("\nФазы старта:\n").append(trail);
+            String dump = readTail(new File(getContext().getFilesDir(), "watchdog-dump.txt"), 1800).trim();
+            if (!dump.isEmpty()) enriched.append("\nДамп watchdog:\n").append(dump);
+            error = enriched.toString();
+        }
         result.put("state", state);
         result.put("error", error);
         call.resolve(result);
+    }
+
+    private String readTail(File file, int maxChars) {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long length = raf.length();
+            if (length == 0) return "";
+            int toRead = (int) Math.min(length, maxChars * 2);
+            raf.seek(length - toRead);
+            byte[] bytes = new byte[toRead];
+            raf.readFully(bytes);
+            String text = new String(bytes, StandardCharsets.UTF_8);
+            return text.length() > maxChars ? text.substring(text.length() - maxChars) : text;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     @Override
