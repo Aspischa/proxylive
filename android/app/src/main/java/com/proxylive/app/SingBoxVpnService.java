@@ -567,7 +567,7 @@ public class SingBoxVpnService extends VpnService {
                 // fresh process. Die on purpose — the sticky restart
                 // resumes from the persisted config.
                 appendTrail("RETRY init-phase failure: " + detail);
-                publishState("connecting", startupPhaseCode + " · повторная инициализация sing-box после сбоя (" + cause.getSimpleName() + ")");
+                publishState("connecting", startupPhaseCode + " · повторная инициализация sing-box после сбоя (" + cause.getClass().getSimpleName() + ")");
                 android.os.Process.killProcess(android.os.Process.myPid());
                 return;
             }
