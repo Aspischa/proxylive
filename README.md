@@ -1,124 +1,32 @@
-# proxylive
+# Live-TG-Proxy
 
-Проверка прокси, подключение через sing-box (libbox) и — главное —
-**отдельная вкладка «Оповещения»**, куда попадают все ошибки приложения.
+Responsive Russian-language Telegram proxy companion app packaged with Capacitor for Android.
 
-## Почему появилась вкладка «Оповещения»
+## Run locally
 
-На запуске VPN пользователь видел только всплывающий баннер:
-
-> VPN не запустился за 45 секунд. Код и этап: SB-021 · Создание объекта
-> параметров libbox. Сообщите этот код для диагностики.
-
-Баннер был оформлен зелёной галочкой (как успех), исчезал через несколько
-секунд — и ошибка бесследно терялась. Теперь:
-
-1. **Каждая ошибка сначала записывается во вкладку «Оповещения»**
-   (код, этап, время, источник, подробности), а уже потом дублируется тостом.
-2. Тост ошибки **не исчезает сам** — у него кнопка «Оповещения →»,
-   которая открывает вкладку и подсвечивает нужную запись.
-3. На вкладке «Оповещения» и на колокольчике — **бейдж непрочитанных**.
-4. История **сохраняется в localStorage** и не пропадает после перезагрузки.
-5. Ошибки больше не рисуются зелёной галочкой: у `error` — красный ✕,
-   у предупреждения — жёлтый «!», у успеха — зелёная галочка.
-6. Кнопка **«Копировать отчёт для диагностики»** собирает код, этап, время
-   и текст последних событий одним сообщением для разработчика.
-7. Необработанные JS-ошибки (`window.onerror`, `unhandledrejection`)
-   тоже автоматически попадают во вкладку.
-
-## Вкладка «Оповещения»
-
-- Статистика: всего / непрочитанных / ошибок.
-- Фильтры: Все · Ошибки · Предупреждения · Успех · Инфо · Непрочитанные.
-- Поиск по коду (`SB-021`), этапу и тексту.
-- Повторные одинаковые ошибки за минуту не плодят дубли, а помечаются
-  «повтор ×N».
-- «Подробнее» раскрывает карточку и отмечает её прочитанной.
-- «Отметить все прочитанными», «Очистить прочитанные».
-
-Первый запуск уже содержит инцидент со скриншота (непрочитанный `SB-021`) —
-он больше не потерян.
-
-## Подключение через sing-box и код SB-021
-
-Подключение разбито на этапы, у каждого свой код и watchdog 45 секунд:
-
-| Код | Этап |
-|---|---|
-| SB-020 | Подготовка конфига |
-| SB-021 | Создание объекта параметров libbox |
-| SB-022 | Создание сервиса sing-box |
-| SB-023 | Запуск TUN |
-| SB-024 | Проверка соединения |
-| SB-001 | Мост к sing-box недоступен |
-
-Если этап не завершился за watchdog, именно его код пишется в
-«Оповещения». Прогресс этапов виден на главном экране, поэтому сразу
-видно, где завис запуск.
-
-> В браузере нативного libbox нет, поэтому кнопка «Подключить через
-> sing-box» в веб-версии воспроизводит ситуацию со скриншота:
-> этап `SB-021` зависает, watchdog срабатывает (в симуляции быстрее,
-> чем 45 с), и ошибка появляется во вкладке «Оповещения». Это честно
-> помечено в карточке ошибки («Мост libbox: отсутствует в браузере»).
-
-### Подключение настоящего sing-box (Android WebView)
-
-Приложение ждёт объект `window.ProxyLiveNative` (инжектится из Kotlin/Java
-через `addJavascriptInterface`):
-
-```kotlin
-// Kotlin: реализовать интерфейс моста
-class SingBoxBridge(private val webView: WebView) {
-    @JavascriptInterface
-    fun startSingBox(configJson: String) { /* libbox: создать options, сервис, TUN */ }
-    @JavascriptInterface
-    fun stopSingBox() { /* остановить сервис */ }
-    // Из нативного кода по мере прохождения этапов вызывать в WebView:
-    // webView.evaluateJavascript("window.__proxyliveStage(0, true)", null)
-    // при ошибке этапа:  "window.__proxyliveStage(1, false, 'SB-021')"
-}
-webView.settings.javaScriptEnabled = true
-webView.addJavascriptInterface(SingBoxBridge(webView), "ProxyLiveNative")
+```sh
+npm install
+npm run build:web
+python3 -m http.server 4173 --bind 0.0.0.0
 ```
 
-Индексы этапов в `__proxyliveStage` совпадают с порядком шагов на экране
-(0 — SB-020, 1 — SB-021, …). Если этап не завершится за 45 секунд,
-приложение само запишет соответствующую ошибку в «Оповещения».
+Open the local or preview URL. The Android project is in `android/`; build a debug APK with `npm run android:debug` on a machine with JDK 21 and Android SDK installed.
 
-## API для разработчика
+## Features
 
-Любой код приложения пишет ошибки только через единый метод —
-тогда они гарантированно попадут во вкладку:
+- Responsive dashboard, saved proxy profiles, and Telegram handoff links.
+- Appearance settings: choose a color theme and upload/remove a custom wallpaper independently. The optimized wallpaper stays in local app storage.
+- MTProto profile generator: enter the address of your own VPS; the app creates a cryptographically random secret, Telegram link, and Docker launch command for `telegrammessenger/proxy`.
+- Generated MTProto secrets are configuration only: the app cannot provision a server or make a proxy live without a VPS, Docker, an open port, and a running MTProxy service.
+- Android-only WireGuard VPN routing: import a real `.conf` file for each location, choose installed apps that should use the tunnel, and leave all unselected apps on the normal connection. Android displays its standard VPN consent prompt. Only one Android VPN can run at a time.
+- Android sing-box/libbox VPN runtime is integrated for VLESS, VMess, Trojan, Shadowsocks, Hysteria2, and TUIC nodes from URI links, simple Clash YAML `proxies:` lists, or sing-box JSON outbounds. Choose apps in Routing, then tap a compatible catalog node's connect button; selected apps use the tunnel and the rest stay direct.
+- The catalog downloads/refreshes each GitHub or custom HTTPS subscription into the node list and replaces each source's previous snapshot on successful updates. It also imports local `.txt`, `.yaml`/`.yml`, and `.json` files. Android fetches natively to avoid WebView CORS restrictions.
+- On Android, the catalog download does not run reachability probes. The user can explicitly refresh ping; TCP nodes are tested with two connection attempts and endpoints that do not answer are removed. Hysteria2/TUIC use UDP and are marked untested rather than incorrectly removed by a TCP-only check. A reachable TCP port does not prove that proxy authentication or protocol handshake succeeds.
+- Subscription content is treated as untrusted data; only recognized proxy fields are imported.
+- sing-box and WireGuard profile secrets are stored in Android encrypted shared preferences. Browser preview cannot start a VPN. Demo locations are labels only until a real profile is imported.
+- sing-box/libbox is GPL-3.0. This project and APK source are distributed under GPL-3.0; third-party license text and notices are included in the APK assets. Every automatic APK release also attaches the exact Live-TG-Proxy source archive; the bundled sing-box source is linked in the release notes and license notice.
+- Android minimum SDK is 24 for WireGuard and sing-box. The downloadable APK currently targets arm64-v8a to keep its file size manageable.
 
-```js
-window.ProxyLive.notify({
-  severity: 'error',          // error | warning | success | info
-  code: 'SB-021',             // необязательно
-  stage: 'Создание объекта параметров libbox', // необязательно: выведется по коду
-  title: 'VPN не запустился',
-  message: '...',
-  source: 'sing-box',
-  details: { 'Watchdog': '45 с' }   // показывается в «Подробнее»
-});
+## Android APK
 
-window.ProxyLive.openNotifications(); // открыть вкладку (можно с id записи)
-```
-
-## Запуск
-
-Статика без сборки и зависимостей:
-
-```bash
-python3 -m http.server 8000
-# открыть http://localhost:8000
-```
-
-## Структура
-
-```
-index.html             — вкладки «Прокси» и «Оповещения», нижняя навигация
-css/styles.css         — тёмная тема (как на скриншоте), карточки по severity
-js/notifications.js    — хранилище оповещений (localStorage), каталог кодов SB-xxx
-js/app.js              — интерфейс, тосты, этапы sing-box + watchdog, мост к libbox
-```
+The `Build Android APK` GitHub Actions workflow builds an installable debug APK on pushes to the active branch and on manual runs. After every successful build it also creates a uniquely numbered GitHub Release (`build-<run number>`) with `Live-TG-Proxy-build-<run number>-debug.apk` attached. The APK is debug-signed for direct installation/testing and is not a Play Store production-signed build.

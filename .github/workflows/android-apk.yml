@@ -1,0 +1,94 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["arena/b043cebf-proxylive"]
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Build web assets and sync Capacitor
+        run: |
+          npm ci
+          npm run cap:sync
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --stacktrace --console=plain 2>&1 | tee ../android-build.log
+      - name: Expose Gradle diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          lines = Path('android-build.log').read_text(errors='replace').splitlines()
+          markers = ('What went wrong:', 'Execution failed for task', 'Could not ', 'A problem occurred', 'error:')
+          starts = [i for i, line in enumerate(lines) if any(marker.lower() in line.lower() for marker in markers)]
+          start = max(0, (starts[0] - 4) if starts else len(lines) - 80)
+          excerpt = lines[start:min(len(lines), start + 80)]
+          message = '\n'.join(excerpt).replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+          print(f'::error title=Gradle build diagnostics::{message}')
+          PY
+      - name: Publish APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-tg-proxy-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Package corresponding source
+        run: git archive --format=tar.gz --prefix="Live-TG-Proxy-source-build-${GITHUB_RUN_NUMBER}/" HEAD > "Live-TG-Proxy-source-build-${GITHUB_RUN_NUMBER}.tar.gz"
+      - name: Publish source artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: live-tg-proxy-source
+          path: Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  publish-release:
+    needs: build-apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built APK
+        uses: actions/download-artifact@v5
+        with:
+          name: live-tg-proxy-debug-apk
+      - name: Download corresponding source
+        uses: actions/download-artifact@v5
+        with:
+          name: live-tg-proxy-source
+      - name: Prepare build assets
+        run: cp app-debug.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-debug.apk"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: Live-TG-Proxy build ${{ github.run_number }}
+          generate_release_notes: true
+          body: |
+            Corresponding application source is attached as `Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz`.
+            Bundled sing-box/libbox 1.14.11 source and license: https://github.com/SagerNet/sing-box/tree/v1.14.11
+          files: |
+            Live-TG-Proxy-build-${{ github.run_number }}-debug.apk
+            Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz

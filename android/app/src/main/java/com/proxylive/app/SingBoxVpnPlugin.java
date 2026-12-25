@@ -1,0 +1,388 @@
+package com.proxylive.app;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.VpnService;
+
+import androidx.activity.result.ActivityResult;
+import androidx.security.crypto.EncryptedSharedPreferences;
+import androidx.security.crypto.MasterKey;
+
+import com.getcapacitor.JSArray;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
+import com.getcapacitor.annotation.CapacitorPlugin;
+
+import org.json.JSONArray;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+
+@CapacitorPlugin(name = "SingBoxVpn")
+public class SingBoxVpnPlugin extends Plugin {
+    private static final String PREFS = "live_tg_proxy_singbox_profiles";
+    public static volatile String runtimeState = "disconnected";
+    public static volatile String runtimeError = "";
+    public static volatile long runtimeUpdatedAt = 0L;
+    public static void updateRuntimeStatus(String state, String error, long updatedAt) {
+        if (updatedAt >= runtimeUpdatedAt) {
+            runtimeState = state == null ? "disconnected" : state;
+            runtimeError = error == null ? "" : error;
+            runtimeUpdatedAt = updatedAt;
+        }
+    }
+
+    private final ExecutorService networkExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService probeExecutor = Executors.newFixedThreadPool(4);
+
+    private SharedPreferences securePreferences() throws Exception {
+        MasterKey key = new MasterKey.Builder(getContext())
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build();
+        return EncryptedSharedPreferences.create(
+                getContext(), PREFS, key,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM);
+    }
+
+    @PluginMethod
+    public void fetchSubscription(PluginCall call) {
+        String input = call.getString("url");
+        if (input == null || input.length() > 4096) { call.reject("Неверная ссылка подписки."); return; }
+        networkExecutor.execute(() -> {
+            HttpURLConnection connection = null;
+            try {
+                URL current = new URL(input);
+                for (int redirects = 0; redirects <= 5; redirects++) {
+                    if (!"https".equalsIgnoreCase(current.getProtocol())) throw new IllegalArgumentException("Разрешены только HTTPS-ссылки.");
+                    connection = (HttpURLConnection) current.openConnection();
+                    connection.setInstanceFollowRedirects(false);
+                    connection.setConnectTimeout(12000);
+                    connection.setReadTimeout(18000);
+                    connection.setRequestProperty("Accept", "text/plain, application/yaml, application/json, */*");
+                    connection.setRequestProperty("User-Agent", "Live-TG-Proxy/1.0");
+                    int status = connection.getResponseCode();
+                    if (status >= 300 && status < 400) {
+                        String location = connection.getHeaderField("Location");
+                        connection.disconnect(); connection = null;
+                        if (location == null || redirects == 5) throw new IllegalStateException("Слишком много перенаправлений.");
+                        current = new URL(current, location);
+                        continue;
+                    }
+                    if (status < 200 || status >= 300) throw new IllegalStateException("Сервер подписки ответил HTTP " + status);
+                    if (connection.getContentLengthLong() > 2_000_000) throw new IllegalStateException("Подписка больше 2 МБ.");
+                    try (InputStream stream = connection.getInputStream(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                        byte[] buffer = new byte[8192]; int count;
+                        while ((count = stream.read(buffer)) != -1) {
+                            if (output.size() + count > 2_000_000) throw new IllegalStateException("Подписка больше 2 МБ.");
+                            output.write(buffer, 0, count);
+                        }
+                        JSObject result = new JSObject();
+                        result.put("content", new String(output.toByteArray(), StandardCharsets.UTF_8));
+                        call.resolve(result);
+                    }
+                    return;
+                }
+            } catch (Exception e) {
+                call.reject("Не удалось загрузить подписку: " + e.getMessage(), e);
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
+    }
+
+    private Network findUnderlyingInternetNetwork() {
+        ConnectivityManager connectivity = getContext().getSystemService(ConnectivityManager.class);
+        if (connectivity == null) return null;
+        for (Network network : connectivity.getAllNetworks()) {
+            NetworkCapabilities caps = connectivity.getNetworkCapabilities(network);
+            if (caps != null && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return network;
+        }
+        return null;
+    }
+
+    @PluginMethod
+    public void probeNodes(PluginCall call) {
+        JSArray nodes = call.getArray("nodes");
+        if (nodes == null || nodes.length() > 20) {
+            call.reject("Проверяйте не более 20 узлов за раз.");
+            return;
+        }
+        Network probeNetwork = findUnderlyingInternetNetwork();
+        if (probeNetwork == null) {
+            call.reject("Не найдено обычное подключение к интернету; VPN-узлы не проверялись.");
+            return;
+        }
+        networkExecutor.execute(() -> {
+            try {
+                JSONArray input = nodes;
+                List<Future<JSObject>> pending = new ArrayList<>();
+                for (int i = 0; i < input.length(); i++) {
+                    org.json.JSONObject node = input.optJSONObject(i);
+                    if (node == null) continue;
+                    final String id = node.optString("id", "");
+                    final String host = node.optString("host", "");
+                    final String protocol = node.optString("protocol", "").toLowerCase(java.util.Locale.ROOT);
+                    final int port = node.optInt("port", 0);
+                    pending.add(probeExecutor.submit(() -> probeOne(id, host, port, protocol, probeNetwork)));
+                }
+                JSArray results = new JSArray();
+                for (Future<JSObject> result : pending) results.put(result.get());
+                JSObject response = new JSObject();
+                response.put("results", results);
+                call.resolve(response);
+            } catch (Exception e) {
+                call.reject("Не удалось проверить узлы: " + e.getMessage(), e);
+            }
+        });
+    }
+
+    private JSObject probeOne(String id, String host, int port, String protocol, Network network) {
+        JSObject result = new JSObject();
+        result.put("id", id);
+        if (protocol.equals("hy2") || protocol.equals("hysteria2") || protocol.equals("tuic")) {
+            result.put("status", "udp-unknown");
+            result.put("detail", "Для UDP нужен протокольный handshake; TCP-проверка неприменима.");
+            return result;
+        }
+        if (host.isEmpty() || host.length() > 253 || port < 1 || port > 65535) {
+            result.put("status", "unreachable");
+            result.put("detail", "Некорректный адрес или порт.");
+            return result;
+        }
+        final InetAddress[] addresses;
+        try {
+            addresses = network.getAllByName(host);
+        } catch (Exception dnsError) {
+            result.put("status", "unknown");
+            result.put("detail", "Не удалось разрешить DNS; узел оставлен в списке.");
+            return result;
+        }
+        if (addresses.length == 0) {
+            result.put("status", "unknown");
+            result.put("detail", "DNS не вернул адрес; узел оставлен в списке.");
+            return result;
+        }
+        long started = System.nanoTime();
+        Exception lastError = null;
+        // Use only the underlying non-VPN network and require two failed TCP connects before pruning.
+        for (int attempt = 0; attempt < 2; attempt++) {
+            for (int addressIndex = 0; addressIndex < Math.min(addresses.length, 2); addressIndex++) {
+                InetAddress address = addresses[addressIndex];
+                try (Socket socket = new Socket()) {
+                    network.bindSocket(socket);
+                    socket.connect(new InetSocketAddress(address, port), 1600);
+                    result.put("status", "reachable");
+                    result.put("latencyMs", (System.nanoTime() - started) / 1_000_000L);
+                    result.put("detail", "TCP-порт отвечает; авторизация и работа прокси этим тестом не гарантируются.");
+                    return result;
+                } catch (Exception e) {
+                    lastError = e;
+                }
+            }
+            if (attempt == 0) {
+                try { Thread.sleep(200); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    result.put("status", "unknown");
+                    result.put("detail", "Проверка прервана; узел оставлен в списке.");
+                    return result;
+                }
+            }
+        }
+        result.put("status", "unreachable");
+        result.put("detail", lastError == null ? "Нет ответа" : lastError.getClass().getSimpleName());
+        return result;
+    }
+
+    @PluginMethod
+    public void saveNode(PluginCall call) {
+        String id = call.getString("id");
+        String name = call.getString("name", "sing-box node");
+        String config = call.getString("config");
+        if (id == null || !id.matches("[a-zA-Z0-9_-]{1,100}") || config == null || config.length() > 262144) {
+            call.reject("Некорректный профиль sing-box.");
+            return;
+        }
+        try {
+            new org.json.JSONObject(config);
+            securePreferences().edit()
+                    .putString("node:" + id, config)
+                    .putString("node:" + id + ":name", name)
+                    .apply();
+            JSObject result = new JSObject();
+            result.put("saved", true);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Не удалось сохранить профиль sing-box: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void listNodes(PluginCall call) {
+        try {
+            JSArray nodes = new JSArray();
+            for (String key : securePreferences().getAll().keySet()) {
+                if (!key.startsWith("node:") || key.endsWith(":name")) continue;
+                JSObject item = new JSObject();
+                item.put("id", key.substring("node:".length()));
+                item.put("name", securePreferences().getString(key + ":name", "sing-box node"));
+                nodes.put(item);
+            }
+            JSObject result = new JSObject();
+            result.put("nodes", nodes);
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Не удалось прочитать профили sing-box: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void deleteNode(PluginCall call) {
+        String id = call.getString("id");
+        if (id == null || !id.matches("[a-zA-Z0-9_-]{1,100}")) {
+            call.reject("Некорректный профиль.");
+            return;
+        }
+        try {
+            securePreferences().edit().remove("node:" + id).remove("node:" + id + ":name").apply();
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Не удалось удалить профиль: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void connect(PluginCall call) {
+        String id = call.getString("id");
+        JSArray includedApplications = call.getArray("includedApplications");
+        if (id == null || includedApplications == null || includedApplications.length() == 0) {
+            call.reject("Сначала отметьте приложения для маршрутизации.");
+            return;
+        }
+        try {
+            JSONArray input = includedApplications;
+            List<String> packages = new ArrayList<>();
+            for (int i = 0; i < input.length(); i++) {
+                String packageName = input.optString(i, "");
+                if (packageName.matches("[A-Za-z0-9_.]+") && !packageName.equals(getContext().getPackageName())) packages.add(packageName);
+            }
+            if (packages.isEmpty()) {
+                call.reject("Выберите хотя бы одно приложение.");
+                return;
+            }
+            String config = securePreferences().getString("node:" + id, null);
+            if (config == null) {
+                call.reject("Профиль не найден. Импортируйте узел ещё раз.");
+                return;
+            }
+            Intent permissionIntent = VpnService.prepare(getContext());
+            if (permissionIntent != null) {
+                startActivityForResult(call, permissionIntent, "vpnPermissionResult");
+            } else {
+                startService(call, id, packages, config);
+            }
+        } catch (Exception e) {
+            call.reject("Не удалось подготовить sing-box: " + e.getMessage(), e);
+        }
+    }
+
+    @ActivityCallback
+    private void vpnPermissionResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != android.app.Activity.RESULT_OK) {
+            call.reject("Системное разрешение VPN не выдано.", "VPN_PERMISSION_DENIED");
+            return;
+        }
+        String id = call.getString("id");
+        JSArray apps = call.getArray("includedApplications");
+        try {
+            JSONArray input = apps;
+            List<String> packages = new ArrayList<>();
+            for (int i = 0; i < input.length(); i++) packages.add(input.optString(i, ""));
+            String config = securePreferences().getString("node:" + id, null);
+            if (config == null) throw new IllegalArgumentException("Профиль не найден.");
+            startService(call, id, packages, config);
+        } catch (Exception e) {
+            call.reject("Не удалось запустить sing-box: " + e.getMessage(), e);
+        }
+    }
+
+    private void startService(PluginCall call, String id, List<String> packages, String config) {
+        Intent intent = new Intent(getContext(), SingBoxVpnService.class);
+        intent.setAction(SingBoxVpnService.ACTION_CONNECT);
+        intent.putExtra(SingBoxVpnService.EXTRA_CONFIG, config);
+        intent.putExtra(SingBoxVpnService.EXTRA_PROFILE_ID, id);
+        intent.putStringArrayListExtra(SingBoxVpnService.EXTRA_PACKAGES, new ArrayList<>(packages));
+        try {
+            androidx.core.content.ContextCompat.startForegroundService(getContext(), intent);
+            JSObject result = new JSObject();
+            result.put("state", "connecting");
+            result.put("routedApps", packages.size());
+            call.resolve(result);
+        } catch (Exception e) {
+            call.reject("Не удалось запустить VPN-службу: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void disconnect(PluginCall call) {
+        try {
+            Intent intent = new Intent(getContext(), SingBoxVpnService.class);
+            intent.setAction(SingBoxVpnService.ACTION_DISCONNECT);
+            getContext().startService(intent);
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("Не удалось отключить VPN: " + e.getMessage(), e);
+        }
+    }
+
+    @PluginMethod
+    public void status(PluginCall call) {
+        JSObject result = new JSObject();
+        SharedPreferences runtime = getContext().getSharedPreferences(
+                SingBoxVpnService.STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS);
+        long diskUpdatedAt = runtime.getLong(SingBoxVpnService.STATUS_UPDATED_AT, 0L);
+        if (diskUpdatedAt > runtimeUpdatedAt) {
+            updateRuntimeStatus(runtime.getString(SingBoxVpnService.STATUS_STATE, "disconnected"),
+                    runtime.getString(SingBoxVpnService.STATUS_ERROR, ""), diskUpdatedAt);
+        }
+        String state = runtimeState;
+        String error = runtimeError;
+        long updatedAt = runtimeUpdatedAt;
+        if (("connected".equals(state) && System.currentTimeMillis() - updatedAt > 15000)
+                || ("connecting".equals(state) && System.currentTimeMillis() - updatedAt > 60000)) {
+            state = "disconnected";
+            error = "VPN-служба остановилась; нажмите подключение ещё раз.";
+        }
+        result.put("state", state);
+        result.put("error", error);
+        call.resolve(result);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        networkExecutor.shutdownNow();
+        probeExecutor.shutdownNow();
+        super.handleOnDestroy();
+    }
+}

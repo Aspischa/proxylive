@@ -1,0 +1,8 @@
+Live-TG-Proxy includes sing-box/libbox-android 1.14.11, licensed under GNU GPL version 3.0.
+The corresponding source for Live-TG-Proxy is attached to each GitHub Release as a source archive.
+The sing-box source at the version used by the prebuilt library is available at:
+https://github.com/SagerNet/sing-box/tree/v1.14.11
+The Android AAR packaging source is available at:
+https://github.com/singbox-lib/libbox-android/tree/1.14.11
+The full license text is provided in GPL-3.0.txt.
+Upstream project: https://github.com/singbox-lib/libbox-android

@@ -1,0 +1,11 @@
+{
+  "appId": "com.proxylive.app",
+  "appName": "Live-TG-Proxy",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "adjustMarginsForEdgeToEdge": "force"
+  }
+}

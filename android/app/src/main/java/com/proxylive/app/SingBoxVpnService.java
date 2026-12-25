@@ -1,0 +1,531 @@
+package com.proxylive.app;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.Context;
+import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.VpnService;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ParcelFileDescriptor;
+import android.util.Log;
+
+import androidx.core.app.NotificationCompat;
+
+import io.nekohasekai.libbox.CommandServer;
+import io.nekohasekai.libbox.CommandServerHandler;
+import io.nekohasekai.libbox.Libbox;
+import io.nekohasekai.libbox.OverrideOptions;
+import io.nekohasekai.libbox.PlatformInterface;
+import io.nekohasekai.libbox.RoutePrefix;
+import io.nekohasekai.libbox.RoutePrefixIterator;
+import io.nekohasekai.libbox.SetupOptions;
+import io.nekohasekai.libbox.StringIterator;
+import io.nekohasekai.libbox.TunOptions;
+
+import java.io.File;
+import java.net.InetAddress;
+import java.net.InterfaceAddress;
+import java.net.NetworkInterface;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** Android VPN host for sing-box/libbox. Reflection keeps this bridge tolerant of generated gomobile API details. */
+public class SingBoxVpnService extends VpnService {
+    public static final String ACTION_CONNECT = "com.proxylive.app.SINGBOX_CONNECT";
+    public static final String ACTION_DISCONNECT = "com.proxylive.app.SINGBOX_DISCONNECT";
+    public static final String EXTRA_CONFIG = "config";
+    public static final String EXTRA_PROFILE_ID = "profileId";
+    public static final String EXTRA_PACKAGES = "includedApplications";
+    private static final String TAG = "LiveTGProxySingBox";
+    private static final String CHANNEL_ID = "singbox-vpn";
+    private static final Object LIBBOX_SETUP_LOCK = new Object();
+    private static volatile boolean libboxSetupComplete;
+    public static final String ACTION_STATUS = "com.proxylive.app.SINGBOX_STATUS";
+    public static final String STATUS_PREFS = "singbox_runtime_status";
+    public static final String STATUS_STATE = "state";
+    public static final String STATUS_ERROR = "error";
+    public static final String STATUS_UPDATED_AT = "updatedAt";
+    public static volatile String state = "disconnected";
+    public static volatile String lastError = "";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable heartbeat = new Runnable() {
+        @Override public void run() {
+            if ("connected".equals(state)) {
+                getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS)
+                        .edit().putLong(STATUS_UPDATED_AT, System.currentTimeMillis()).apply();
+                broadcastState();
+                mainHandler.postDelayed(this, 5000);
+            }
+        }
+    };
+    private ParcelFileDescriptor tun;
+    private volatile CommandServer commandServer;
+    private List<String> allowedPackages = Collections.emptyList();
+    private volatile boolean stopping;
+    private volatile String startupPhaseCode = "SB-000";
+
+    private void publishPhase(String code, String label) {
+        startupPhaseCode = code;
+        Log.i(TAG, "startup phase " + code + ": " + label);
+        publishState("connecting", code + " · " + label);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createNotificationChannel();
+    }
+
+    private void publishState(String nextState, String error) {
+        state = nextState;
+        lastError = error == null ? "" : error;
+        getSharedPreferences(STATUS_PREFS, Context.MODE_PRIVATE | Context.MODE_MULTI_PROCESS).edit()
+                .putString(STATUS_STATE, state)
+                .putString(STATUS_ERROR, lastError)
+                .putLong(STATUS_UPDATED_AT, System.currentTimeMillis())
+                .commit();
+        broadcastState();
+    }
+
+    private void broadcastState() {
+        Intent update = new Intent(ACTION_STATUS)
+                .setPackage(getPackageName())
+                .putExtra(STATUS_STATE, state)
+                .putExtra(STATUS_ERROR, lastError)
+                .putExtra(STATUS_UPDATED_AT, System.currentTimeMillis());
+        sendBroadcast(update);
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || ACTION_DISCONNECT.equals(intent.getAction())) {
+            stopTunnel();
+            return START_NOT_STICKY;
+        }
+        if (!ACTION_CONNECT.equals(intent.getAction())) return START_NOT_STICKY;
+        // Ignore duplicate starts while libbox is starting or already owns the VPN interface.
+        if ("connecting".equals(state) || "connected".equals(state)) return START_NOT_STICKY;
+        String config = intent.getStringExtra(EXTRA_CONFIG);
+        ArrayList<String> packages = intent.getStringArrayListExtra(EXTRA_PACKAGES);
+        allowedPackages = packages == null ? Collections.emptyList() : new ArrayList<>(packages);
+        if (config == null || config.length() > 262144 || allowedPackages.isEmpty()) {
+            fail("Неполная конфигурация sing-box или не выбраны приложения.");
+            return START_NOT_STICKY;
+        }
+        try {
+            startForeground(48, buildNotification("Запуск sing-box…"));
+        } catch (Throwable error) {
+            fail("Android не разрешил запустить VPN-службу: " + (error.getMessage() == null ? error.toString() : error.getMessage()));
+            return START_NOT_STICKY;
+        }
+        stopping = false;
+        publishPhase("SB-000", "Запуск службы sing-box");
+        final String finalConfig = config;
+        new Thread(() -> startCore(finalConfig), "singbox-start").start();
+        return START_STICKY;
+    }
+
+    private void ensureLibboxSetup(File base, File work, File cache) throws Exception {
+        if (libboxSetupComplete) return;
+        synchronized (LIBBOX_SETUP_LOCK) {
+            if (libboxSetupComplete) return;
+            publishPhase("SB-010", "Проверка каталогов библиотеки sing-box");
+            if (!base.isDirectory() || !work.isDirectory() || !cache.isDirectory()) {
+                throw new IllegalStateException("Не удалось подготовить каталог libbox для файлов приложения.");
+            }
+            // Locale only changes libbox's diagnostic language. Skip this optional native call during
+            // startup so it cannot block the VPN path before setup; libbox's built-in locale is safe.
+            publishPhase("SB-021", "Создание объекта параметров libbox");
+            SetupOptions setup = new SetupOptions();
+            publishPhase("SB-022", "Передача базового каталога libbox");
+            setup.setBasePath(base.getAbsolutePath());
+            publishPhase("SB-023", "Передача рабочего каталога libbox");
+            setup.setWorkingPath(work.getAbsolutePath());
+            publishPhase("SB-024", "Передача временного каталога libbox");
+            setup.setTempPath(cache.getAbsolutePath());
+            publishPhase("SB-025", "Настройка буфера журналов libbox");
+            setup.setLogMaxLines(3000);
+            publishPhase("SB-026", "Настройка режима отладки libbox");
+            setup.setDebug(false);
+            publishPhase("SB-030", "Вызов libbox.setup");
+            Libbox.setup(setup);
+            libboxSetupComplete = true;
+            publishPhase("SB-040", "Библиотека sing-box готова");
+        }
+    }
+
+    private void startCore(String config) {
+        try {
+            File base = getFilesDir();
+            File work = getExternalFilesDir(null);
+            if (work == null) work = getFilesDir();
+            File cache = getCacheDir();
+            base.mkdirs(); work.mkdirs(); cache.mkdirs();
+
+            ensureLibboxSetup(base, work, cache);
+            publishPhase("SB-050", "Подготовка CommandServer");
+            ClassLoader libboxLoader = CommandServer.class.getClassLoader();
+            PlatformInterface platform = (PlatformInterface) Proxy.newProxyInstance(
+                    libboxLoader, new Class<?>[]{PlatformInterface.class}, platformHandler());
+            CommandServerHandler handler = (CommandServerHandler) Proxy.newProxyInstance(
+                    libboxLoader, new Class<?>[]{CommandServerHandler.class}, defaultHandler());
+            commandServer = new CommandServer(handler, platform);
+            publishPhase("SB-060", "Запуск CommandServer");
+            commandServer.start();
+            publishPhase("SB-070", "Проверка профиля и запуск VPN-интерфейса");
+            commandServer.startOrReloadService(config, new OverrideOptions());
+            if (stopping) {
+                closeCommandServer();
+                return;
+            }
+            publishState("connected", "");
+            mainHandler.removeCallbacks(heartbeat);
+            mainHandler.postDelayed(heartbeat, 5000);
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) manager.notify(48, buildNotification("VPN подключён"));
+        } catch (Throwable error) {
+            Throwable cause = error;
+            while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+            String detail = "SB-ERR at " + startupPhaseCode + " · "
+                    + cause.getClass().getSimpleName() + ": "
+                    + (cause.getMessage() == null ? cause.toString() : cause.getMessage());
+            Log.e(TAG, "sing-box startup failed at " + startupPhaseCode, cause);
+            fail(detail);
+        }
+    }
+
+    private InvocationHandler platformHandler() {
+        return (proxy, method, args) -> {
+            String name = method.getName();
+            if (name.equals("toString")) return "LiveTGProxyPlatform";
+            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+            if (name.equals("equals")) return proxy == (args == null ? null : args[0]);
+            if (name.equals("usePlatformAutoDetectInterfaceControl")) return true;
+            if (name.equals("autoDetectInterfaceControl")) {
+                if (args != null && args.length > 0 && args[0] instanceof Number) protect(((Number) args[0]).intValue());
+                return null;
+            }
+            if (name.equals("openTun")) return openTun(args == null || args.length == 0 ? null : (TunOptions) args[0]);
+            if (name.equals("startDefaultInterfaceMonitor") || name.equals("closeDefaultInterfaceMonitor")
+                    || name.equals("clearDNSCache") || name.equals("startNeighborMonitor")
+                    || name.equals("closeNeighborMonitor") || name.equals("registerMyInterface")) return null;
+            if (name.equals("getInterfaces")) return getLibboxInterfaces();
+            if (name.equals("underNetworkExtension") || name.equals("underAppStore")
+                    || name.equals("includeAllNetworks") || name.equals("usePlatformShell")
+                    || name.equals("usePlatformBridge") || name.equals("usePlatformAutoRedirect")) return false;
+            if (name.equals("findConnectionOwner")) return null;
+            return defaultValue(method.getReturnType());
+        };
+    }
+
+    private InvocationHandler defaultHandler() {
+        return (proxy, method, args) -> {
+            String name = method.getName();
+            if (name.equals("toString")) return "LiveTGProxyCommandServerHandler";
+            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+            if (name.equals("equals")) return proxy == (args == null ? null : args[0]);
+            return defaultValue(method.getReturnType());
+        };
+    }
+
+    private int openTun(TunOptions options) throws Exception {
+        publishPhase("SB-080", "Чтение параметров TUN от libbox");
+        if (prepare(this) != null) throw new IllegalStateException("Системное разрешение VPN не выдано.");
+        if (options == null) throw new IllegalStateException("libbox не передал параметры TUN.");
+        Builder builder = new Builder().setSession("Live-TG-Proxy · sing-box").setMtu(options.getMTU());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false);
+        List<RoutePrefix> v4Addresses = collectPrefixes(options.getInet4Address());
+        List<RoutePrefix> v6Addresses = collectPrefixes(options.getInet6Address());
+        if (v4Addresses.isEmpty() && v6Addresses.isEmpty()) {
+            throw new IllegalStateException("libbox передал TUN без IP-адресов; интерфейс Android не создан.");
+        }
+        addPrefixes(builder, v4Addresses, true);
+        addPrefixes(builder, v6Addresses, true);
+        StringIterator dnsServers = options.getDNSServerAddress();
+        while (dnsServers != null && dnsServers.hasNext()) builder.addDnsServer(dnsServers.next());
+        List<RoutePrefix> v4Routes = collectPrefixes(options.getInet4RouteRange());
+        List<RoutePrefix> v6Routes = collectPrefixes(options.getInet6RouteRange());
+        addPrefixes(builder, v4Routes, false);
+        addPrefixes(builder, v6Routes, false);
+        if (options.getAutoRoute()) {
+            if (v4Routes.isEmpty()) builder.addRoute("0.0.0.0", 0);
+            if (v6Routes.isEmpty()) builder.addRoute("::", 0);
+            for (String packageName : allowedPackages) {
+                try { builder.addAllowedApplication(packageName); }
+                catch (Exception e) { Log.w(TAG, "App package unavailable: " + packageName, e); }
+            }
+        }
+        publishPhase("SB-090", "Создание Android VPN-интерфейса");
+        tun = builder.establish();
+        if (tun == null) throw new IllegalStateException("Android не создал VPN-интерфейс.");
+        // Android shows the VPN icon as soon as the TUN is established. Publish that state
+        // immediately instead of waiting for all libbox startup callbacks to return.
+        publishState("connected", "");
+        mainHandler.removeCallbacks(heartbeat);
+        mainHandler.postDelayed(heartbeat, 5000);
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.notify(48, buildNotification("VPN-интерфейс запущен"));
+        return tun.getFd();
+    }
+
+    private Object getLibboxInterfaces() throws Exception {
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        if (manager == null) return createNetworkInterfaceIterator(Collections.emptyList());
+        List<Object> result = new ArrayList<>();
+        Class<?> model = Class.forName("io.nekohasekai.libbox.NetworkInterface");
+        for (Network network : manager.getAllNetworks()) {
+            LinkProperties links = manager.getLinkProperties(network);
+            NetworkCapabilities capabilities = manager.getNetworkCapabilities(network);
+            if (links == null || capabilities == null || links.getInterfaceName() == null) continue;
+            NetworkInterface networkInterface;
+            try { networkInterface = NetworkInterface.getByName(links.getInterfaceName()); }
+            catch (Exception ignored) { continue; }
+            if (networkInterface == null) continue;
+            List<String> addresses = new ArrayList<>();
+            for (InterfaceAddress address : networkInterface.getInterfaceAddresses()) {
+                InetAddress inet = address.getAddress();
+                if (inet != null) addresses.add(inet.getHostAddress() + "/" + address.getNetworkPrefixLength());
+            }
+            List<String> dns = new ArrayList<>();
+            for (InetAddress address : links.getDnsServers()) if (address.getHostAddress() != null) dns.add(address.getHostAddress());
+            List<String> gateways = new ArrayList<>();
+            links.getRoutes().stream().filter(route -> route.getDestination().getPrefixLength() == 0)
+                    .map(route -> route.getGateway()).filter(address -> address != null && !address.isAnyLocalAddress())
+                    .forEach(address -> gateways.add(address.getHostAddress()));
+            int flags = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ? 65 : 0;
+            boolean metered = !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+            result.add(createNetworkInterface(model, networkInterface.getIndex(), networkInterface.getMTU(),
+                    networkInterface.getName(), addresses, flags, 0, dns, gateways, metered));
+        }
+        return createNetworkInterfaceIterator(result);
+    }
+
+    private Object createNetworkInterfaceIterator(List<Object> values) throws Exception {
+        Class<?> iteratorType = Class.forName("io.nekohasekai.libbox.NetworkInterfaceIterator");
+        final int[] index = {0};
+        return Proxy.newProxyInstance(iteratorType.getClassLoader(), new Class<?>[]{iteratorType}, (proxy, method, args) -> {
+            String name = method.getName();
+            if (name.equalsIgnoreCase("hasNext")) return index[0] < values.size();
+            if (name.equalsIgnoreCase("next")) return index[0] < values.size() ? values.get(index[0]++) : null;
+            if (name.equals("toString")) return "LiveTGProxyNetworkInterfaceIterator";
+            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+            if (name.equals("equals")) return proxy == (args == null ? null : args[0]);
+            return defaultValue(method.getReturnType());
+        });
+    }
+
+    private Object createStringIterator(List<String> values) throws Exception {
+        Class<?> iteratorType = Class.forName("io.nekohasekai.libbox.StringIterator");
+        final int[] index = {0};
+        return Proxy.newProxyInstance(iteratorType.getClassLoader(), new Class<?>[]{iteratorType}, (proxy, method, args) -> {
+            String name = method.getName();
+            if (name.equalsIgnoreCase("len")) return values.size() - index[0];
+            if (name.equalsIgnoreCase("hasNext")) return index[0] < values.size();
+            if (name.equalsIgnoreCase("next")) return index[0] < values.size() ? values.get(index[0]++) : "";
+            if (name.equals("toString")) return "LiveTGProxyStringIterator";
+            if (name.equals("hashCode")) return System.identityHashCode(proxy);
+            if (name.equals("equals")) return proxy == (args == null ? null : args[0]);
+            return defaultValue(method.getReturnType());
+        });
+    }
+
+    private Object createNetworkInterface(Class<?> type, int index, int mtu, String name, List<String> addresses,
+                                          int flags, int interfaceType, List<String> dns, List<String> gateways,
+                                          boolean metered) throws Exception {
+        Object addressIterator = createStringIterator(addresses);
+        Object dnsIterator = createStringIterator(dns);
+        Object gatewayIterator = createStringIterator(gateways);
+        Object[] values = {index, mtu, name, addressIterator, flags, interfaceType, dnsIterator, gatewayIterator, metered};
+        for (Constructor<?> constructor : type.getDeclaredConstructors()) {
+            if (constructor.getParameterCount() != values.length) continue;
+            Class<?>[] parameterTypes = constructor.getParameterTypes();
+            Object[] arguments = values.clone();
+            boolean compatible = true;
+            for (int i = 0; i < parameterTypes.length; i++) {
+                if (!parameterTypes[i].isInstance(arguments[i]) && parameterTypes[i].isPrimitive()) {
+                    if (parameterTypes[i] == int.class && arguments[i] instanceof Number) arguments[i] = ((Number) arguments[i]).intValue();
+                    else if (parameterTypes[i] == boolean.class && arguments[i] instanceof Boolean) { }
+                    else compatible = false;
+                } else if (!parameterTypes[i].isInstance(arguments[i]) && !(arguments[i] instanceof Number)) {
+                    compatible = false;
+                }
+            }
+            if (compatible) { constructor.setAccessible(true); return constructor.newInstance(arguments); }
+        }
+        Object item = construct(type);
+        setIfPresent(item, "setIndex", index);
+        setIfPresent(item, "setMTU", mtu);
+        setIfPresent(item, "setMtu", mtu);
+        setIfPresent(item, "setName", name);
+        setIfPresent(item, "setAddresses", addressIterator);
+        setIfPresent(item, "setFlags", flags);
+        setIfPresent(item, "setType", interfaceType);
+        setIfPresent(item, "setDNSServer", dnsIterator);
+        setIfPresent(item, "setDnsServer", dnsIterator);
+        setIfPresent(item, "setGateway", gatewayIterator);
+        setIfPresent(item, "setMetered", metered);
+        return item;
+    }
+
+    private List<RoutePrefix> collectPrefixes(RoutePrefixIterator iterator) {
+        List<RoutePrefix> prefixes = new ArrayList<>();
+        while (iterator != null && iterator.hasNext()) {
+            RoutePrefix prefix = iterator.next();
+            if (prefix == null) throw new IllegalStateException("libbox вернул пустой CIDR-параметр TUN");
+            prefixes.add(prefix);
+        }
+        return prefixes;
+    }
+
+    private void addPrefixes(Builder builder, List<RoutePrefix> prefixes, boolean address) {
+        for (RoutePrefix prefix : prefixes) {
+            String host = prefix.address();
+            int bits = prefix.prefix();
+            if (host == null || host.isEmpty() || bits < 0) {
+                throw new IllegalStateException("Некорректный CIDR-параметр TUN от libbox");
+            }
+            if (address) builder.addAddress(host, bits); else builder.addRoute(host, bits);
+        }
+    }
+
+    private Object construct(Class<?> type, String... paths) throws Exception {
+        try {
+            Constructor<?> empty = type.getDeclaredConstructor();
+            empty.setAccessible(true);
+            return empty.newInstance();
+        } catch (NoSuchMethodException ignored) {
+            Constructor<?> best = null;
+            for (Constructor<?> candidate : type.getDeclaredConstructors()) {
+                if (best == null || candidate.getParameterCount() < best.getParameterCount()) best = candidate;
+            }
+            if (best == null) throw new IllegalStateException("Нет конструктора для " + type.getName());
+            best.setAccessible(true);
+            Class<?>[] types = best.getParameterTypes();
+            Object[] values = new Object[types.length];
+            int pathIndex = 0;
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] == String.class && pathIndex < paths.length) values[i] = paths[pathIndex++];
+                else if (types[i] == String.class) values[i] = "";
+                else values[i] = defaultValue(types[i]);
+            }
+            return best.newInstance(values);
+        }
+    }
+
+    private void setIfPresent(Object target, String methodName, Object value) {
+        try {
+            for (Method method : target.getClass().getMethods()) {
+                if (method.getName().equals(methodName) && method.getParameterCount() == 1) {
+                    method.invoke(target, value);
+                    return;
+                }
+            }
+        } catch (Exception e) { Log.w(TAG, "Unable to set " + methodName, e); }
+    }
+
+    private Object defaultValue(Class<?> type) {
+        if (!type.isPrimitive()) return null;
+        if (type == boolean.class) return false;
+        if (type == char.class) return '\0';
+        if (type == byte.class) return (byte) 0;
+        if (type == short.class) return (short) 0;
+        if (type == int.class) return 0;
+        if (type == long.class) return 0L;
+        if (type == float.class) return 0f;
+        if (type == double.class) return 0d;
+        return null;
+    }
+
+    private Notification buildNotification(String text) {
+        Intent open = new Intent(this, MainActivity.class);
+        PendingIntent pending = PendingIntent.getActivity(this, 0, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle("Live-TG-Proxy · sing-box")
+                .setContentText(text)
+                .setContentIntent(pending)
+                .setOngoing(true)
+                .build();
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager manager = getSystemService(NotificationManager.class);
+            if (manager != null) manager.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
+                    "VPN sing-box", NotificationManager.IMPORTANCE_LOW));
+        }
+    }
+
+    private void stopTunnel() {
+        stopping = true;
+        mainHandler.removeCallbacks(heartbeat);
+        publishState("disconnected", "");
+        try { closeCommandServer(); } catch (Exception e) { Log.w(TAG, "Failed to stop sing-box", e); }
+        if (tun != null) {
+            try { tun.close(); } catch (Exception ignored) { }
+            tun = null;
+        }
+        stopForeground(true);
+        stopSelf();
+    }
+
+    private void closeCommandServer() {
+        CommandServer server = commandServer;
+        commandServer = null;
+        if (server == null) return;
+        try { server.close(); }
+        catch (Exception e) { Log.w(TAG, "Failed to close sing-box CommandServer", e); }
+    }
+
+    private void fail(String message) {
+        mainHandler.removeCallbacks(heartbeat);
+        publishState("error", message);
+        Log.e(TAG, "sing-box error: " + message);
+        try { closeCommandServer(); } catch (Exception ignored) { }
+        if (tun != null) {
+            try { tun.close(); } catch (Exception ignored) { }
+            tun = null;
+        }
+        stopForeground(true);
+        stopSelf();
+    }
+
+    @Override
+    public void onRevoke() {
+        stopTunnel();
+        super.onRevoke();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopping = true;
+        mainHandler.removeCallbacks(heartbeat);
+        try { closeCommandServer(); } catch (Exception ignored) { }
+        if (tun != null) {
+            try { tun.close(); } catch (Exception ignored) { }
+            tun = null;
+        }
+        if (!"error".equals(state)) publishState("disconnected", "");
+        super.onDestroy();
+    }
+
+    @Override
+    public android.os.IBinder onBind(Intent intent) {
+        return super.onBind(intent);
+    }
+}
