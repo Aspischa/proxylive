@@ -180,9 +180,21 @@ public class SingBoxVpnService extends VpnService {
                 captured.set("(стек не снялся: " + captureError + ")");
             }
             try {
+                // dumpNativeStackTrace is not in the public SDK stubs: call it
+                // reflectively (all-threads native dump when available).
                 File nativeDump = new File(getFilesDir(), "native-dump.txt");
+                String nativeText = null;
+                try {
+                    Object result = android.os.Debug.class.getMethod("dumpNativeStackTrace").invoke(null);
+                    if (result instanceof String) nativeText = (String) result;
+                } catch (Throwable ignored) { }
                 try (FileOutputStream out = new FileOutputStream(nativeDump, false)) {
-                    android.os.Debug.dumpNativeStackTrace(out.getFD());
+                    if (nativeText != null) {
+                        out.write(nativeText.getBytes(StandardCharsets.UTF_8));
+                    } else {
+                        android.os.Debug.class.getMethod("dumpNativeStackTrace", java.io.FileDescriptor.class)
+                            .invoke(null, out.getFD());
+                    }
                 }
             } catch (Throwable ignored) { }
         }, "singbox-stackcap");
