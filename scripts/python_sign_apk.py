@@ -48,7 +48,7 @@ def wrap_manifest_line(line):
     first = True
     data = line
     while True:
-        limit = 70
+        limit = 70 if first else 69
         if len(data) <= limit:
             prefix = b"" if first else b" "
             out.append(prefix + data)
@@ -80,19 +80,19 @@ def build_manifest(sections):
     return b"".join(parts), section_bytes
 
 
-def chunked_sha256(stream_parts):
-    hashes_concat = []
-    buf = b""
-    for part in stream_parts:
-        buf += part
-        while len(buf) >= CHUNK:
-            chunk, buf = buf[:CHUNK], buf[CHUNK:]
-            hashes_concat.append(hashlib.sha256(
+def chunked_sha256(segments):
+    """apksig chunked SHA-256 over segments: each segment split into 1 MB
+    chunks; chunk digest = SHA256(0xa5 || u32le(len) || chunk); final =
+    SHA256(0x5a || u32le(chunk_count) || concatenated chunk digests)."""
+    chunk_hashes = []
+    for sec in segments:
+        for off in range(0, len(sec), CHUNK):
+            chunk = sec[off:off + CHUNK]
+            chunk_hashes.append(hashlib.sha256(
                 b"\xa5" + struct.pack("<I", len(chunk)) + chunk).digest())
-    if buf or not hashes_concat:
-        hashes_concat.append(hashlib.sha256(
-            b"\xa5" + struct.pack("<I", len(buf)) + buf).digest())
-    return hashlib.sha256(b"".join(hashes_concat)).digest()
+    return hashlib.sha256(
+        b"\x5a" + struct.pack("<I", len(chunk_hashes)) + b"".join(chunk_hashes)
+    ).digest()
 
 
 def parse_zip(data):

@@ -243,7 +243,7 @@ jobs:
             exit 1
           fi
           python3 scripts/normalize_apk.py "$OLDSTYLE"
-          "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$OLDSTYLE" 2>&1 | tee apk-signatures-oldstyle.txt || exit 1
+          "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$OLDSTYLE" 2>&1 | tee apk-signatures-oldstyle.txt || { echo "::error title=Old-style apksigner verify failed::$(tail -c 1500 apk-signatures-oldstyle.txt | tr '\n\r' '  ' | sed 's/%/%25/g')"; exit 1; }
           grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures-oldstyle.txt || { echo "::error title=Old-style v1 failed::"; exit 1; }
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures-oldstyle.txt || { echo "::error title=Old-style v2 failed::"; exit 1; }
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures-oldstyle.txt || { echo "::error title=Old-style v3 failed::"; exit 1; }

@@ -70,23 +70,32 @@ def digests_in_scheme_block(block):
     return result
 
 
+def digest_segments(segments):
+    """apksig chunked SHA-256: per-segment 1 MB chunks, each hashed as
+    SHA256(0xa5 || u32le(len) || chunk); final digest over
+    0x5a || u32le(chunk_count) || concatenated chunk digests."""
+    chunk_hashes = []
+    for sec in segments:
+        for off in range(0, len(sec), CHUNK):
+            chunk = sec[off:off + CHUNK]
+            chunk_hashes.append(hashlib.sha256(
+                b"\xa5" + struct.pack("<I", len(chunk)) + chunk).digest())
+    return hashlib.sha256(
+        b"\x5a" + struct.pack("<I", len(chunk_hashes)) + b"".join(chunk_hashes)
+    ).digest()
+
+
 def chunked_digest(data, block_start, block_end, cd_off, eocd_pos):
-    """Standard apksig chunked SHA-256 over the signed content stream."""
+    """Spec content digest: segments are [before signing block],
+    [between block end and CD], [CD], [EOCD with CD offset := block start]."""
     eocd_mod = bytearray(data[eocd_pos:])
     struct.pack_into("<I", eocd_mod, 16, block_start)
-    stream = (
-        bytes(data[:block_start])
-        + bytes(data[block_end:cd_off])
-        + bytes(data[cd_off:eocd_pos])
-        + bytes(eocd_mod)
-    )
-    chunk_hashes = []
-    for off in range(0, len(stream), CHUNK):
-        chunk = stream[off:off + CHUNK]
-        chunk_hashes.append(
-            hashlib.sha256(b"\xa5" + struct.pack("<I", len(chunk)) + chunk).digest()
-        )
-    return hashlib.sha256(b"".join(chunk_hashes)).digest()
+    return digest_segments([
+        bytes(data[:block_start]),
+        bytes(data[block_end:cd_off]),
+        bytes(data[cd_off:eocd_pos]),
+        bytes(eocd_mod),
+    ])
 
 
 def parse_attr_list(blob):
@@ -174,7 +183,9 @@ def chunked_digest_variant(data, block_start, block_end, cd_off, eocd_pos, prese
         stream = b"".join(sections)
         for off in range(0, len(stream), CHUNK):
             feed(stream[off:off + CHUNK])
-    return hashlib.sha256(b"".join(chunk_hashes)).digest()
+    return hashlib.sha256(
+        b"\x5a" + struct.pack("<I", len(chunk_hashes)) + b"".join(chunk_hashes)
+    ).digest()
 
 
 def parse_apk(data):
@@ -275,7 +286,7 @@ def main():
         scheme_dump = " ".join(
             scheme_forensic(pid, raw[12:]) for pid, raw in pairs
             if pid in (0x7109871A, 0xF05368C0))
-        model = "continuous"
+        model = "spec-per-segment"
         if stored and not all(match_before.values()):
             for label, kwargs in (
                 ("per-section", {"per_section": True}),
