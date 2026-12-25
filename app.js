@@ -1,3 +1,54 @@
+/* ================= Интегральное приложение (build-81) =================
+   Один экран подключения (big-connect + регион под ним), merged
+   Серверы+Каталог в одной вкладке, упрощённый Маршрут (выбор приложений),
+   обход белых списков из GitHub rule-sets, темы/обои/плотность в Настройках.
+   Сохраняются все существующие ID и функции; новые ID не затирают старые. */
+function syncHomeOverview() {
+  const appsCount = typeof currentRouteApps === 'function' ? currentRouteApps().length : 0;
+  const el = document.getElementById('homeAppsCount');
+  if (el) el.textContent = `Приложений через VPN: ${appsCount}`;
+  const v = document.getElementById('appsVpnValue');
+  if (v) v.textContent = String(appsCount);
+  const wl = document.getElementById('homeWhitelistState');
+  if (wl) wl.hidden = !(typeof whitelistBypassOn !== 'undefined' && whitelistBypassOn);
+}
+function syncHomeRegion() {
+  const cur = typeof selected === 'function' ? selected() : null;
+  if (!cur) return;
+  const f = document.getElementById('selectedFlag'); if (f) f.textContent = cur.flag || '🌐';
+  const l = document.getElementById('selectedLocation'); if (l) l.textContent = cur.name;
+  const d = document.getElementById('selectedDetails'); if (d) d.textContent = `${cur.country || 'Пользовательский сервер'} · #${String((typeof servers !== 'undefined' ? servers.indexOf(cur) + 1 : 1)).toString().padStart(2, '0')}`;
+}
+
+/* --- Обход белых списков: GitHub rule-sets (SagerNet) --- */
+const WHITELIST_RULESETS = [
+  { tag: 'geoip-ru', url: 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs' },
+  { tag: 'geosite-category-ru', url: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-ru.srs' },
+  { tag: 'geosite-category-gov-ru', url: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-category-gov-ru.srs' }
+];
+let whitelistBypassOn = (() => { try { return localStorage.getItem('live-tg-whitelist-bypass') === '1'; } catch { return false; } })();
+let whitelistUpdatedAt = (() => { try { return Number(localStorage.getItem('live-tg-whitelist-updated') || 0); } catch { return 0; } })();
+function whitelistStateText() {
+  if (!whitelistBypassOn) return 'Выключено';
+  return whitelistUpdatedAt ? `Включено · списки обновлены ${new Date(whitelistUpdatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Включено · списки скачаются при подключении';
+}
+function renderWhitelistState() {
+  const t = $('#whitelistToggle');
+  if (t) {
+    t.classList.toggle('on', whitelistBypassOn);
+    t.setAttribute('aria-pressed', String(whitelistBypassOn));
+  }
+  const s = $('#whitelistState'); if (s) s.textContent = whitelistStateText();
+  const u = $('#whitelistUpdatedAt');
+  if (u) u.textContent = whitelistUpdatedAt ? `Обновлено ${new Date(whitelistUpdatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Списки ещё не обновлялись вручную';
+  syncHomeOverview();
+}
+function setWhitelistBypass(on, notify) {
+  whitelistBypassOn = !!on;
+  try { localStorage.setItem('live-tg-whitelist-bypass', whitelistBypassOn ? '1' : '0'); } catch {}
+  renderWhitelistState();
+  if (notify && typeof showToast === 'function') showToast(whitelistBypassOn ? 'Обход белых списков включён: RU-сервисы пойдут напрямую' : 'Обход белых списков выключен');
+}
 const baseServers = [
   { id: 'hel', name: 'Хельсинки', country: 'Финляндия', flag: '🇫🇮', ping: 24, city: 'Helsinki', tag: 'Популярный' },
   { id: 'sto', name: 'Стокгольм', country: 'Швеция', flag: '🇸🇪', ping: 38, city: 'Stockholm' },
@@ -35,6 +86,7 @@ function renderServers() {
   const count = String(servers.length).padStart(2, '0');
   $('#serverCount').textContent = count;
   $('#serverViewCount').textContent = `${servers.length} ${plural(servers.length, 'доступная локация', 'доступные локации', 'доступных локаций')}`;
+  syncHomeRegion();
   const current = selected();
   $('#selectedFlag').textContent = current.flag || '🌐';
   $('#selectedLocation').textContent = current.name;
@@ -67,6 +119,7 @@ function selectServer(id) {
   showToast(`Выбран сервер: ${selected().name}`);
 }
 function showView(name, options = {}) {
+  if (name === 'catalog' || name === 'generator') name = 'servers';
   if (!document.getElementById(`${name}View`)) name = 'overview';
   if (name !== currentView && options.pushHistory !== false) {
     try {
@@ -81,12 +134,17 @@ function showView(name, options = {}) {
     view.classList.toggle('active', active);
     view.style.display = active ? 'block' : 'none';
   });
-  document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', guide: 'Инструкция', routing: 'Маршрутизация', notifications: 'Оповещения', settings: 'Настройки' };
+  document.querySelectorAll('.nav-item').forEach(button => {
+    const isActive = button.dataset.view === name || (button.dataset.view === 'servers' && (name === 'catalog' || name === 'generator'));
+    button.classList.toggle('active', isActive);
+  });
+  const labels = { overview: 'Главная', servers: 'Серверы', generator: 'Серверы', catalog: 'Серверы', guide: 'Инструкция', routing: 'Маршрут', notifications: 'Оповещения', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
   $('#backButton').classList.toggle('visible', name !== 'overview');
   $('#backButton').setAttribute('aria-hidden', String(name === 'overview'));
-  if (name === 'catalog') openCatalog();
+  if (name === 'catalog' || name === 'generator') name = 'servers';
+  if (name === 'servers') openCatalog();
+  syncHomeOverview();
   if (name === 'notifications') renderNotifications();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -119,6 +177,7 @@ function setConnectionState(state) {
   }
 }
 function connect() {
+  /* build-81: demo-соединение тоже должно выключаться кнопкой, как native. */
   setConnectionState('connecting');
   window.setTimeout(() => {
     if (!isConnecting) return;
@@ -430,7 +489,7 @@ $('#connectButton').addEventListener('click', () => {
     else openRoutingForServer(selectedId);
     return;
   }
-  if (isConnected) return disconnect();
+  if (isConnected || isConnecting) return disconnect();
   const server = selected();
   if (server.custom) {
     const params = new URLSearchParams({ server: server.host, port: server.port, secret: server.secret });
@@ -496,19 +555,40 @@ $('#proxyForm').addEventListener('submit', event => {
   showView('overview');
   showToast('Прокси добавлен в демо-интерфейс');
 });
-document.querySelectorAll('.toggle').forEach(toggle => toggle.addEventListener('click', () => {
+document.querySelectorAll('.toggle:not(#whitelistToggle):not(#densityToggle)').forEach(toggle => toggle.addEventListener('click', () => {
   const isOn = toggle.classList.toggle('on');
   toggle.setAttribute('aria-pressed', String(isOn));
   showToast(isOn ? 'Настройка включена' : 'Настройка отключена');
 }));
-$('#helpButton').addEventListener('click', () => showView('guide'));
+  $('#helpButton').addEventListener('click', () => showView('guide'));
 $('#notifications').addEventListener('click', () => showView('notifications'));
+/* build-81: обработчики [data-goto]/chooseServer/quickAdd зарегистрированы выше один раз; здесь только UI обхода белых списков. */
+(function initWhitelistUi() {
+  const t = document.getElementById('whitelistToggle');
+  t?.addEventListener('click', () => setWhitelistBypass(!whitelistBypassOn, true));
+  document.getElementById('whitelistUpdate')?.addEventListener('click', async () => {
+    if (!whitelistBypassOn) setWhitelistBypass(true, false);
+    const btn = document.getElementById('whitelistUpdate');
+    if (btn) { btn.disabled = true; btn.textContent = 'Скачиваем с GitHub…'; }
+    let ok = false;
+    try {
+      const results = await Promise.all(WHITELIST_RULESETS.map(r => fetch(r.url, { cache: 'no-store' }).then(res => res.ok)));
+      ok = results.every(Boolean);
+      if (ok) { whitelistUpdatedAt = Date.now(); try { localStorage.setItem('live-tg-whitelist-updated', String(whitelistUpdatedAt)); } catch {} }
+    } catch { ok = false; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Обновить списки сейчас'; }
+    renderWhitelistState();
+    if (ok && typeof showToast === 'function') showToast('Списки белых списков обновлены с GitHub');
+    else if (typeof showToast === 'function') showToast('Не удалось скачать списки с GitHub — попробуйте позже');
+  });
+  renderWhitelistState();
+})();
 document.querySelector('.more-button').addEventListener('click', () => showToast('Профиль: бесплатный план'));
 document.querySelector('.dots').addEventListener('click', () => showToast('Статистика сбрасывается ежедневно'));
 
 // Appearance is stored independently from proxy/server configuration.
 function setTheme(theme) {
-  const allowed = ['violet', 'ocean', 'rose', 'forest'];
+  const allowed = ['violet', 'ocean', 'rose', 'forest', 'amber', 'ice'];
   if (!allowed.includes(theme)) theme = 'violet';
   document.documentElement.dataset.theme = theme;
   localStorage.setItem('live-tg-proxy-theme', theme);
@@ -644,6 +724,7 @@ $('#saveGeneratedProxy').addEventListener('click', () => {
   localStorage.setItem('proxylive-selected', selectedId);
   renderServers();
   showView('servers');
+  document.getElementById('serverCards')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   showToast('Профиль сохранён в списке серверов');
 });
 $('#openGeneratedTelegram').addEventListener('click', () => {
@@ -705,6 +786,7 @@ function renderInstalledApps() {
     return;
   }
   const savedSelection = currentRouteApps();
+  syncHomeOverview();
   const selectedApps = new Set(Array.isArray(savedSelection) ? savedSelection : []);
   const query = ($('#appSearch')?.value || '').trim().toLocaleLowerCase('ru');
   const filteredApps = installedApps.filter(app => !query || `${app.label} ${app.packageName}`.toLocaleLowerCase('ru').includes(query));
@@ -735,6 +817,7 @@ function renderInstalledApps() {
 }
 function updateAppSelectionCount() {
   const count = currentRouteApps().length;
+  syncHomeOverview();
   $('#appSelectionCount').textContent = `${count} выбрано из ${installedApps.length}`;
   const query = ($('#appSearch')?.value || '').trim().toLocaleLowerCase('ru');
   const visible = installedApps.filter(app => !query || `${app.label} ${app.packageName}`.toLocaleLowerCase('ru').includes(query));
@@ -1150,7 +1233,14 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
     outbounds: candidates.length > 1
       ? [...candidates, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }, proxyGroup]
       : [proxyGroup, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }],
-    route: { auto_detect_interface: true, final: 'proxy' }
+    route: whitelistBypassOn
+      ? {
+          auto_detect_interface: true,
+          rules: [{ rule_set: WHITELIST_RULESETS.map(r => r.tag), action: 'route', outbound: 'direct' }],
+          rule_set: WHITELIST_RULESETS.map(r => ({ type: 'remote', tag: r.tag, format: 'binary', url: r.url, download_detour: 'direct', update_interval: '24h' })),
+          final: 'proxy'
+        }
+      : { auto_detect_interface: true, final: 'proxy' }
   };
 }
 function collectSingBoxFailoverOutbounds(selectedNode) {
@@ -1576,3 +1666,24 @@ function openCatalog() {
     showToast('Не удалось показать каталог. Попробуйте очистить его список и открыть снова.');
   }
 }
+/* build-81: разовая инициализация на загрузке (не внутри showView — иначе
+   слушатели плотности плодились бы при каждой навигации). */
+syncHomeOverview();
+syncHomeRegion();
+renderWhitelistState();
+(function initDensity() {
+  let compact = false;
+  try { compact = localStorage.getItem('live-tg-compact') === '1'; } catch {}
+  const apply = () => {
+    document.body.classList.toggle('compact-mode', compact);
+    const t = document.getElementById('densityToggle');
+    if (t) { t.classList.toggle('on', compact); t.setAttribute('aria-pressed', String(compact)); }
+  };
+  apply();
+  document.getElementById('densityToggle')?.addEventListener('click', () => {
+    compact = !compact;
+    try { localStorage.setItem('live-tg-compact', compact ? '1' : '0'); } catch {}
+    apply();
+    showToast(compact ? 'Компактный вид включён' : 'Компактный вид выключен');
+  });
+})();

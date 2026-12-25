@@ -224,39 +224,6 @@ jobs:
           fi
           echo "::notice title=APK signatures after normalization::$(grep '^Verified using' apk-signatures-normalized.txt | paste -sd'|' -)"
           echo "Signing block normalized and re-verified for $APK"
-      - name: Sign test variants (hand-built layouts)
-        id: variants
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
-          BASE=android/app/build/outputs/apk/release/app-release-oldbase.apk
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
-          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIGNER" ] || [ -z "$ZIPALIGN" ]; then echo "::error title=Variant tools missing::apksigner=$APKSIGNER zipalign=$ZIPALIGN"; exit 1; fi
-          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$BASE"
-          pip install --quiet --break-system-packages cryptography 2>/dev/null || pip install --quiet cryptography
-          mkdir -p variants-out
-          sign_variant() {
-            vname="$1"; shift
-            vout="variants-out/Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-${vname}.apk"
-            if ! python3 scripts/python_sign_apk.py --input "$BASE" --output "$vout" --keystore signing/proxylive-release.p12 "$@" 2>&1 | tee "sign-${vname}.log"; then
-              echo "::error title=Variant ${vname} signing failed::$(tail -c 800 "sign-${vname}.log" | tr '\n\r' '  ' | sed 's/%/%25/g')"
-              return 0
-            fi
-            echo "::notice title=Variant ${vname} signed::ok"
-            "$APKSIGNER" verify --min-sdk-version 23 --verbose "$vout" > "verify-${vname}.txt" 2>&1 || true
-            echo "::notice title=Variant ${vname} apksigner verify::$(grep '^Verified using' "verify-${vname}.txt" | paste -sd'|' -)"
-            cp "$vout" /tmp/variant-check.apk
-            python3 scripts/normalize_apk.py /tmp/variant-check.apk > "forensic-${vname}.txt" 2>&1 || true
-            echo "::notice title=Variant ${vname} forensic::$(grep '^::notice' "forensic-${vname}.txt" | head -1 | sed 's/^.*:://')"
-          }
-          sign_variant v3old --v3-format old
-          sign_variant v2only --schemes v1v2
-          sign_variant v3oldalign --v3-format old --align-block-start --padding-pair --v2-trailing-u32
-          ls -la variants-out
-
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
@@ -279,14 +246,6 @@ jobs:
         with:
           name: live-tg-proxy-release-apk
           path: android/app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 14
-      - name: Publish variants artifact
-        if: steps.variants.outcome == 'success'
-        uses: actions/upload-artifact@v4
-        with:
-          name: live-tg-proxy-variants
-          path: variants-out/Live-TG-Proxy-build-*.apk
           if-no-files-found: error
           retention-days: 14
       - name: Package corresponding source
@@ -315,11 +274,6 @@ jobs:
         uses: actions/download-artifact@v5
         with:
           name: live-tg-proxy-source
-      - name: Download test variants (optional)
-        continue-on-error: true
-        uses: actions/download-artifact@v5
-        with:
-          name: live-tg-proxy-variants
       - name: Prepare build assets
         run: cp app-release.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-release.apk"
       - name: Publish GitHub Release
@@ -335,7 +289,7 @@ jobs:
 
             Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            Additional `-v3old.apk`, `-v2only.apk` and `-v3oldalign.apk` assets may be attached: identical app code signed with hand-built layout variants, for install testing on devices that reject modern apksig signing blocks (e.g. ColorOS). The main `-release.apk` remains the default for other devices.
+            Build 81 is one integral Android app (no experimental variants): main screen centred on the big connect button with the server region directly below it; Instruction and Notifications at the top of the app; Servers and Catalog merged into one tab; Routing simplified to choosing which installed apps go through the selected server; optional white-list bypass using GitHub-hosted RU rule-sets (SagerNet geoip/geosite); appearance (themes, wallpaper) in Settings.
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz
