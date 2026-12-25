@@ -99,7 +99,7 @@ async function watchForLateConnect() {
   // После SB-021/ERR-STALE служба продолжает автоматические перезапуски
   // в фоне (persisted config + sticky restart до 5 попыток). Если она всё
   // же поднялась — аккуратно переводим главный экран в «подключено».
-  for (let attempt = 0; attempt < 120; attempt++) {
+  for (let attempt = 0; attempt < 300; attempt++) {
     await new Promise(resolve => setTimeout(resolve, 1000));
     try {
       const status = await singBoxVpn.status();
@@ -224,7 +224,7 @@ function showConnectStages() {
     panel.hidden = false;
     connectStepState = -99;
     const list = document.getElementById('connectSteps');
-    if (list) list.innerHTML = CONNECT_STEPS.map((step, i) => `<li data-step="${i}"><span class="step-dot">${i + 1}</span><span>${escapeHtml(step.label)}</span></li>`).join('');
+    if (list) list.innerHTML = CONNECT_STEPS.map((step, i) => `<li data-step="${i}"><span class="step-head"><span class="step-dot">${i + 1}</span><span>${escapeHtml(step.label)}</span></span><span class="step-phase"></span></li>`).join('');
   }
   lastLoggedPhaseCode = '';
   renderConnectStage(-1);
@@ -253,6 +253,8 @@ function setConnectStage(code, phaseLabel) {
     lastLoggedPhaseCode = code;
     addConnectLog(phaseLabel || CONNECT_STEPS[index].label, 'phase', code);
   }
+  const caption = document.querySelector(`#connectSteps li[data-step="${index}"] .step-phase`);
+  if (caption && phaseLabel) caption.textContent = phaseLabel;
 }
 function finishConnectStages(ok) {
   const hero = document.querySelector('.home-hero');
@@ -2071,8 +2073,10 @@ async function connectCatalogNode(nodeId) {
       } else if (attempt > 10 && Date.now() - lastPhaseChangeAt > 20000) {
         const code = phaseCode === 'SB-021' ? 'SB-021' : 'ERR-STALE';
         addConnectLog('Служба перестала обновлять статус дольше 20 секунд на фазе ' + (phaseCode || 'неизвестна'), 'error', code);
+        String(engineStatus.error || '').split('\n').slice(0, 40).forEach(line => { const text = line.trim(); if (text) addConnectLog(text.slice(0, 240), 'warn', code); });
         finishConnectStages(false);
-        throw new Error(`Служба sing-box перестала обновлять статус на фазе ${phaseLine || 'SB-UNKNOWN'}. Код: ${code}. Процесс службы мог умереть при создании объекта libbox — полный ход подключения смотрите во вкладке «Лог».`);
+        const staleMessage = `Служба sing-box перестала обновлять статус на фазе ${phaseLine || 'SB-UNKNOWN'}. Код: ${code}. Процесс службы мог умереть при создании объекта libbox — полный ход подключения смотрите во вкладке «Лог».`;
+        throw new Error(staleMessage + '\n' + String(engineStatus.error || '').split('\n').slice(0, 14).join('\n').slice(0, 900));
       }
     }
     setConnectStage('VERIFY', 'VPN-интерфейс создан, проверяем трафик через прокси');

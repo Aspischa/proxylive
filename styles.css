@@ -301,3 +301,9 @@ button.top-avatar{border:0;cursor:pointer;font:inherit;color:inherit}
 .connect-steps li .step-dot{width:24px;height:24px;font-size:12px;font-weight:700}
 .connect-steps li.is-failed{color:#ff9aa2}
 .connect-steps li.is-failed .step-dot{border-color:#8a3247;background:#3a1d28;color:#ff7b88}
+
+
+/* build-94: подписи текущих фаз у этапов подключения */
+.connect-steps li{display:block}
+.connect-steps .step-head{display:flex;align-items:center;gap:10px}
+.connect-steps .step-phase{display:block;margin:2px 0 0 34px;font-size:10px;color:#7c7396;min-height:12px}

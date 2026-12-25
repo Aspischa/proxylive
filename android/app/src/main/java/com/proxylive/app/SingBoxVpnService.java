@@ -431,11 +431,19 @@ public class SingBoxVpnService extends VpnService {
         return true;
     }
 
+    private String pageSizeBytes() {
+        try {
+            return String.valueOf(android.system.Os.sysconf(android.system.OsConstants.SC_PAGESIZE));
+        } catch (Throwable ignored) {
+            return "?";
+        }
+    }
+
     private void ensureLibboxSetup(File base, File work, File cache) throws Exception {
         if (libboxSetupComplete) return;
         synchronized (LIBBOX_SETUP_LOCK) {
             if (libboxSetupComplete) return;
-            publishPhase("SB-010", "Проверка каталогов библиотеки sing-box");
+            publishPhase("SB-010", "Проверка каталогов (Android " + Build.VERSION.RELEASE + " SDK " + Build.VERSION.SDK_INT + ", pageSize=" + pageSizeBytes() + ")");
             if (!base.isDirectory() || !work.isDirectory() || !cache.isDirectory()) {
                 throw new IllegalStateException("Не удалось подготовить каталог libbox для файлов приложения.");
             }
