@@ -98,6 +98,7 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
+            --min-sdk-version 23 \
             --out "$APK.signed" "$APK"
           mv "$APK.signed" "$APK"
           echo "Re-signed $APK with V1+V2+V3"
@@ -112,14 +113,20 @@ jobs:
           fi
           echo "Using $APKSIGNER (SDK: $SDK_ROOT)"
           fail_verify() {
-            SUMMARY="$(grep '^Verified using' apk-signatures.txt 2>/dev/null | paste -sd'|' -)"
+            SUMMARY="$(grep '^Verified using' "${2:-apk-signatures.txt}" 2>/dev/null | paste -sd'|' -)"
             echo "::error title=APK signature verification failed::$1 :: apksigner said: $SUMMARY"
             exit 1
           }
+          # Default verify uses the manifest minSdk (24): v2+v3 must be present.
+          # (At minSdk >= 24 apksigner reports v1 as not verified by design,
+          # even when a JAR signature is present, hence the minSdk-to-23 check.)
           "$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1 | tee apk-signatures.txt || fail_verify "apksigner verify exited non-zero"
-          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures.txt || fail_verify "v1 (JAR) signing not verified"
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures.txt || fail_verify "v2 signing not verified"
           grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures.txt || fail_verify "v3 signing not verified"
+          # v1 (JAR) check as seen by pre-Android-7 style verifiers:
+          "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$APK" 2>&1 | tee apk-signatures-v1.txt || fail_verify "apksigner verify (minSdk 23) exited non-zero" apk-signatures-v1.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures-v1.txt || fail_verify "v1 (JAR) signing not verified at minSdk 23" apk-signatures-v1.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures-v1.txt || fail_verify "v2 signing not verified at minSdk 23" apk-signatures-v1.txt
           echo "V1+V2+V3 signing verified for $APK"
       - name: Expose Gradle diagnostics
         if: failure()
