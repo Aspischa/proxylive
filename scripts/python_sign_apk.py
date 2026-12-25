@@ -135,14 +135,14 @@ def parse_zip(data):
     }
 
 
-def make_lfh(name, data_deflated, crc, usize, time_date, flags, method=8):
+def make_lfh(name, data_deflated, crc, usize, time_date, flags, method=8, extra=b""):
     mtime, mdate = time_date
     header = struct.pack(
         "<IHHHHHIIIHH",
         0x04034B50, 20, flags, method, mtime, mdate, crc,
-        len(data_deflated), usize, len(name), 0,
+        len(data_deflated), usize, len(name), len(extra),
     )
-    return header + name + data_deflated
+    return header + name + extra + data_deflated
 
 
 def make_cd_record(template_raw, name, crc, csize, usize, lfh_off, method=8):
@@ -299,8 +299,13 @@ def main():
         crc = binascii.crc32(content) & 0xFFFFFFFF
         lfh_off = len(entries_section)
         meta_method = 0 if args.store_meta else 8
+        meta_extra = b""
+        if meta_method == 0:
+            # Stored entries must be data-aligned (zipalign -c): pad the
+            # local extra field so entry data starts on a 4-byte boundary.
+            meta_extra = b"\0" * ((-(len(entries_section) + 30 + len(name))) % 4)
         entries_section += make_lfh(
-            name, compressed, crc, len(content), time_date, flags, meta_method)
+            name, compressed, crc, len(content), time_date, flags, meta_method, meta_extra)
         new_cd_records.append(make_cd_record(
             records[0]["raw"], name, crc, len(compressed), len(content), lfh_off, meta_method))
 
