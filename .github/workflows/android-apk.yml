@@ -61,6 +61,9 @@ jobs:
             echo "::warning title=Using fallback secret name::RELEASE_KEYSTORE_PASSWORD is empty but ASPISCHA is set; using it as the keystore password for this run. Please rename the secret to RELEASE_KEYSTORE_PASSWORD in repository settings."
             RELEASE_KEYSTORE_PASSWORD="$CAND_ASPISCHA"
           fi
+          # Trim whitespace/newlines accidentally pasted with the secret value
+          # (the generated password itself contains no whitespace).
+          RELEASE_KEYSTORE_PASSWORD="$(printf '%s' "$RELEASE_KEYSTORE_PASSWORD" | tr -d '[:space:]')"
           if [ -z "$RELEASE_KEYSTORE_PASSWORD" ]; then
             echo "::error title=Release signing secret missing::The RELEASE_KEYSTORE_PASSWORD repository secret is empty for this run. Add it under Settings > Secrets and variables > Actions > Repository secrets (exact name RELEASE_KEYSTORE_PASSWORD, value = password from signing backup), then re-run. The keystore file signing/proxylive-release.p12 is password-encrypted; the password must never be committed."
             exit 1
