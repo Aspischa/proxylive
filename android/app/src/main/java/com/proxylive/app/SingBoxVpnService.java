@@ -77,11 +77,43 @@ public class SingBoxVpnService extends VpnService {
     private List<String> allowedPackages = Collections.emptyList();
     private volatile boolean stopping;
     private volatile String startupPhaseCode = "SB-000";
+    private volatile long phaseSinceMs = 0L;
+    private volatile Thread startupThread;
 
     private void publishPhase(String code, String label) {
         startupPhaseCode = code;
+        phaseSinceMs = System.currentTimeMillis();
         Log.i(TAG, "startup phase " + code + ": " + label);
         publishState("connecting", code + " · " + label);
+    }
+
+    /**
+     * If the startup thread stays on one phase for too long (e.g. SB-021
+     * creating the libbox options object), dump its stack trace into logcat
+     * and into the published status error, so the JS notification carries
+     * the exact stuck frame without needing adb on the device.
+     */
+    private void startPhaseWatchdog(final Thread thread) {
+        Thread watchdog = new Thread(() -> {
+            while (thread.isAlive()) {
+                try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                if (!"connecting".equals(state)) return;
+                long stuckMs = System.currentTimeMillis() - phaseSinceMs;
+                if (stuckMs < 8000 || phaseSinceMs == 0L) continue;
+                StringBuilder dump = new StringBuilder();
+                for (StackTraceElement frame : thread.getStackTrace()) {
+                    if (dump.length() > 0) dump.append("\n");
+                    dump.append("at ").append(frame.toString());
+                    if (dump.length() > 1500) break;
+                }
+                String detail = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000) + "с на фазе, поток " + thread.getName() + ":\n" + dump;
+                Log.e(TAG, "startup stuck: " + detail);
+                publishState("connecting", detail.length() > 1800 ? detail.substring(0, 1800) : detail);
+                phaseSinceMs = System.currentTimeMillis();
+            }
+        }, "singbox-watchdog");
+        watchdog.setDaemon(true);
+        watchdog.start();
     }
 
     @Override
@@ -138,7 +170,10 @@ public class SingBoxVpnService extends VpnService {
         // gomobile/Go calls on a plain thread can hit the Android goroutine
         // stack limitation (golang/go#68760); give the startup thread a large
         // stack so creating the first libbox objects cannot wedge on it.
-        new Thread(null, () -> startCore(finalConfig), "singbox-start", 8 * 1024 * 1024).start();
+        Thread startThread = new Thread(null, () -> startCore(finalConfig), "singbox-start", 8 * 1024 * 1024);
+        startupThread = startThread;
+        startPhaseWatchdog(startThread);
+        startThread.start();
         return START_STICKY;
     }
 

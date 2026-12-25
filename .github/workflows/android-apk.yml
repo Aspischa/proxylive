@@ -135,6 +135,10 @@ jobs:
             "$ZIPALIGN" -c -P 16 -v 4 "$APK" >/dev/null || echo "::warning title=APK not 16KB aligned::zipalign -P 16 check failed; native libraries may need 16KB alignment for Android 15+ 16KB-page devices"
           fi
           echo "V1+V2+V3 signing verified for $APK"
+          echo "::notice title=APK signature schemes (default verify)::$(grep '^Verified using' apk-signatures.txt | paste -sd'|' -)"
+          echo "::notice title=APK signature schemes (minSdk 23 verify)::$(grep '^Verified using' apk-signatures-v1.txt | paste -sd'|' -)"
+          echo "::notice title=APK signer certificate::$(grep -E '^(Signer #1 certificate (DN|SHA-256 digest))' apk-signatures.txt | paste -sd'|' -)"
+          echo "::notice title=APK META-INF signatures::$(unzip -l "$APK" | grep -E 'META-INF/.*\.(SF|RSA|DSA|EC|MF)$' | awk '{print $NF}' | paste -sd' ' -)"
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
