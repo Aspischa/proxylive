@@ -85,10 +85,14 @@ jobs:
           ./gradlew assembleRelease --stacktrace --console=plain 2>&1 | tee ../android-build.log
       - name: Zipalign and sign APK once (V1+V2+V3)
         # Single signing pass with apksigner: zipalign first, then one
-        # apksigner sign (V1+V2+V3, minSdk 23 so the JAR signature is emitted
-        # for a manifest-minSdk-24 APK). This replaces the previous
-        # double-signing (Gradle v2/v3 + CLI re-sign), which some on-device
-        # signature checkers rejected.
+        # apksigner sign (V1+V2+V3) at the manifest minSdk (24), exactly like
+        # standard resign tools do. Do NOT force --min-sdk-version 23 here:
+        # it stamps the v2/v3 signer range as 23+ while the manifest says 24,
+        # which made MT Manager's signature verifier reject our APKs
+        # («Ошибка проверки») even though apksigner verified them. V1 is
+        # still emitted because it is explicitly enabled, and is verified
+        # separately at minSdk 23 in the next step. This also replaces the
+        # older double-signing (Gradle v2/v3 + CLI re-sign).
         run: |
           UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
           APK=android/app/build/outputs/apk/release/app-release.apk

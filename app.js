@@ -1384,9 +1384,16 @@ async function connectCatalogNode(nodeId) {
        «VPN не запустился за 45 секунд. Код и этап: SB-021 · …».
        Теперь это постоянная запись во вкладке «Оповещения». */
     const failedMessage = error?.message || 'Не удалось запустить sing-box; приложение продолжает работать';
+    /* Watchdog-дамп зависшего нативного потока («ЗАВИСЛО Nс …\n<стек>») тоже
+       выносим в детали карточки, чтобы он не потерялся в длинном сообщении. */
+    const dumpStart = failedMessage.indexOf('\n');
+    const stackDump = dumpStart > 0
+      ? failedMessage.slice(dumpStart + 1).replace(/\n\. Сообщите[^\n]*$/, '').trim()
+      : '';
     reportError(error, /VPN не запустился/.test(failedMessage) ? 'VPN не запустился' : 'Ошибка запуска sing-box', 'sing-box', {
       Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`,
       'Приложений через VPN': includedApplications.length,
+      ...(stackDump ? { 'Стек зависшего потока': stackDump.slice(0, 1800) } : {}),
       'Logcat': 'adb logcat -s LiveTGProxySingBox (фазы SB-010…SB-090 покажут, где поток остановился)'
     });
   } finally {

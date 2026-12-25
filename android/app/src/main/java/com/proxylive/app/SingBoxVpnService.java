@@ -115,7 +115,23 @@ public class SingBoxVpnService extends VpnService {
                 }
                 String detail = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000) + "с на фазе, поток " + thread.getName() + ":\n" + dump;
                 Log.e(TAG, "startup stuck: " + detail);
-                publishState("connecting", detail.length() > 1800 ? detail.substring(0, 1800) : detail);
+                String published = detail.length() > 1800 ? detail.substring(0, 1800) : detail;
+                if (stuckMs >= 30000) {
+                    // The startup thread is wedged and keeps LIBBOX_SETUP_LOCK,
+                    // so every later connect attempt would block behind it
+                    // forever. Publish the dump as a terminal error and halt
+                    // this (:singbox) process so the next attempt starts clean;
+                    // the UI process reads the published error (with the stack
+                    // dump) from the shared status prefs and shows it.
+                    publishState("error", published);
+                    Thread halter = new Thread(() -> {
+                        try { Thread.sleep(800); } catch (InterruptedException ignored) { }
+                        Runtime.getRuntime().halt(70);
+                    }, "singbox-halter");
+                    halter.start();
+                    return;
+                }
+                publishState("connecting", published);
                 lastWatchdogDumpMs = System.currentTimeMillis();
             }
         }, "singbox-watchdog");

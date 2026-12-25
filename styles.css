@@ -114,7 +114,7 @@ body.has-wallpaper .stat-card,body.has-wallpaper .panel{background:rgba(16,19,29
 .notif-details{margin-top:12px;padding-top:11px;border-top:1px dashed #2b3044}
 .notif-details dl{display:grid;grid-template-columns:105px 1fr;gap:5px 11px;margin:0;font-size:11px}
 .notif-details dt{color:#777e91}
-.notif-details dd{margin:0;overflow-wrap:anywhere}
+.notif-details dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .notif-empty{text-align:center;padding:30px 16px;color:#9aa1b5;border:1px dashed #2b3044;border-radius:11px;margin-bottom:14px}
 .notif-empty strong{color:#e8eaf2}
 .notif-empty p{font-size:11px;line-height:1.6;margin:8px 0 0}
