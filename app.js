@@ -4,7 +4,8 @@
    обход белых списков из GitHub rule-sets, темы/обои/плотность в Настройках.
    Сохраняются все существующие ID и функции; новые ID не затирают старые. */
 function syncHomeOverview() {
-  const appsCount = typeof currentRouteApps === 'function' ? currentRouteApps().length : 0;
+  let appsCount = 0;
+  try { if (typeof currentRouteApps === 'function') appsCount = currentRouteApps().length || 0; } catch { appsCount = 0; }
   const el = document.getElementById('homeAppsCount');
   if (el) el.textContent = `Приложений через VPN: ${appsCount}`;
   const v = document.getElementById('appsVpnValue');
@@ -13,11 +14,29 @@ function syncHomeOverview() {
   if (wl) wl.hidden = !(typeof whitelistBypassOn !== 'undefined' && whitelistBypassOn);
 }
 function syncHomeRegion() {
-  const cur = typeof selected === 'function' ? selected() : null;
+  const f = document.getElementById('selectedFlag');
+  const l = document.getElementById('selectedLocation');
+  const d = document.getElementById('selectedDetails');
+  let node = null;
+  try {
+    if (activeCatalogNodeId && Array.isArray(catalogNodes)) node = catalogNodes.find(item => item.id === activeCatalogNodeId) || null;
+  } catch { node = null; }
+  if (node) {
+    let flag = '🌐';
+    try { flag = countryFlag(node.country) || flag; } catch {}
+    if (f) f.textContent = flag;
+    if (l) l.textContent = node.name;
+    if (d) d.textContent = `${node.country || 'Каталог'} · ${String(node.protocol || '').toUpperCase()} · GitHub-узел`;
+    return;
+  }
+  let cur = null;
+  try { cur = typeof selected === 'function' ? selected() : null; } catch { cur = null; }
   if (!cur) return;
-  const f = document.getElementById('selectedFlag'); if (f) f.textContent = cur.flag || '🌐';
-  const l = document.getElementById('selectedLocation'); if (l) l.textContent = cur.name;
-  const d = document.getElementById('selectedDetails'); if (d) d.textContent = `${cur.country || 'Пользовательский сервер'} · #${String((typeof servers !== 'undefined' ? servers.indexOf(cur) + 1 : 1)).toString().padStart(2, '0')}`;
+  if (f) f.textContent = cur.flag || '🌐';
+  if (l) l.textContent = cur.name;
+  let idx = 1;
+  try { idx = servers.indexOf(cur) + 1; } catch {}
+  if (d) d.textContent = `${cur.country || 'Пользовательский сервер'} · #${String(idx).padStart(2, '0')}`;
 }
 
 /* --- Обход белых списков: GitHub rule-sets (SagerNet) --- */
@@ -48,6 +67,16 @@ function setWhitelistBypass(on, notify) {
   try { localStorage.setItem('live-tg-whitelist-bypass', whitelistBypassOn ? '1' : '0'); } catch {}
   renderWhitelistState();
   if (notify && typeof showToast === 'function') showToast(whitelistBypassOn ? 'Обход белых списков включён: RU-сервисы пойдут напрямую' : 'Обход белых списков выключен');
+}
+
+/* build-82: узел каталога, выбранный для главного экрана */
+let activeCatalogNodeId = (() => { try { return localStorage.getItem('live-tg-active-node') || ''; } catch { return ''; } })();
+function setActiveCatalogNode(id) {
+  activeCatalogNodeId = id || '';
+  try { localStorage.setItem('live-tg-active-node', activeCatalogNodeId); } catch {}
+  syncHomeRegion();
+  try { renderCatalog(); } catch {}
+  if (activeCatalogNodeId && typeof showToast === 'function') showToast('Этот узел теперь выбирается на главном экране');
 }
 const baseServers = [
   { id: 'hel', name: 'Хельсинки', country: 'Финляндия', flag: '🇫🇮', ping: 24, city: 'Helsinki', tag: 'Популярный' },
@@ -86,11 +115,11 @@ function renderServers() {
   const count = String(servers.length).padStart(2, '0');
   $('#serverCount').textContent = count;
   $('#serverViewCount').textContent = `${servers.length} ${plural(servers.length, 'доступная локация', 'доступные локации', 'доступных локаций')}`;
-  syncHomeRegion();
   const current = selected();
   $('#selectedFlag').textContent = current.flag || '🌐';
   $('#selectedLocation').textContent = current.name;
   $('#selectedDetails').textContent = `${current.country || 'Пользовательский сервер'} · #${String(servers.indexOf(current) + 1).padStart(2, '0')}`;
+  syncHomeRegion();
   $('#latencyValue').textContent = Number.isFinite(current.ping) ? current.ping : '—';
   if (!isConnected && !isConnecting) {
     $('#connectText').textContent = current.custom ? 'В Telegram' : 'Подключить';
@@ -144,6 +173,7 @@ function showView(name, options = {}) {
   $('#backButton').setAttribute('aria-hidden', String(name === 'overview'));
   if (name === 'catalog' || name === 'generator') name = 'servers';
   if (name === 'servers') openCatalog();
+  if (name === 'routing') { try { renderInstalledApps(); if (!installedApps.length && nativeVpn) refreshInstalledApps(); } catch {} }
   syncHomeOverview();
   if (name === 'notifications') renderNotifications();
   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -485,6 +515,7 @@ renderServers();
 $('#connectButton').addEventListener('click', () => {
   if (nativeVpn) {
     if (routeVpnActive) { disconnectNativeVpn(); return; }
+    if (activeCatalogNodeId) { connectCatalogNode(activeCatalogNodeId); return; }
     if (vpnProfiles[selectedId] && currentRouteApps().length) connectNativeVpn(selectedId);
     else openRoutingForServer(selectedId);
     return;
@@ -517,7 +548,7 @@ document.querySelectorAll('[data-goto]').forEach(button => button.addEventListen
 $('#chooseServer').addEventListener('click', () => showView('servers'));
 $('#autoSelect').addEventListener('click', () => { const fastest = [...servers].sort((a, b) => a.ping - b.ping)[0]; selectServer(fastest.id); });
 $('#sortServers').addEventListener('click', event => { sortFast = !sortFast; event.currentTarget.innerHTML = sortFast ? 'Сначала быстрые <span>⌄</span>' : 'По названию <span>⌄</span>'; renderServers(); });
-$('#quickAdd').addEventListener('click', openModal);
+$('#quickAdd')?.addEventListener('click', openModal);
 $('#addServer').addEventListener('click', openModal);
 $('#modalClose').addEventListener('click', closeModal);
 $('#modalBackdrop').addEventListener('click', event => { if (event.target === $('#modalBackdrop')) closeModal(); });
@@ -1005,6 +1036,30 @@ let catalogSourceStatus = (() => {
 let catalogRefreshPromise = null;
 let singBoxConnectInFlight = false;
 let catalogLastProbeAt = Number(localStorage.getItem('live-tg-github-last-probe') || 0);
+/* build-82: белый/чёрный списки узлов каталога (хранятся локально) */
+const NODE_LISTS_KEY = 'live-tg-node-lists-v1';
+let nodeLists = (() => {
+  try {
+    const v = JSON.parse(localStorage.getItem(NODE_LISTS_KEY) || '{}');
+    return {
+      white: Array.isArray(v.white) ? v.white.filter(x => typeof x === 'string') : [],
+      black: Array.isArray(v.black) ? v.black.filter(x => typeof x === 'string') : []
+    };
+  } catch { return { white: [], black: [] }; }
+})();
+let catalogListFilter = 'all';
+function persistNodeLists() { try { localStorage.setItem(NODE_LISTS_KEY, JSON.stringify(nodeLists)); } catch {} }
+function toggleNodeList(id, kind) {
+  const arr = nodeLists[kind];
+  const idx = arr.indexOf(id);
+  if (idx >= 0) arr.splice(idx, 1); else arr.push(id);
+  persistNodeLists();
+  if (kind === 'black' && idx < 0 && id === activeCatalogNodeId) setActiveCatalogNode('');
+  renderCatalog();
+  showToast(kind === 'white'
+    ? (idx >= 0 ? 'Узел убран из белого списка' : 'Узел добавлен в белый список')
+    : (idx >= 0 ? 'Узел убран из чёрного списка' : 'Узел добавлен в чёрный список и скрыт'));
+}
 const COUNTRY_ALIASES = {
   FI: ['finland', 'suomi', 'финляндия', 'финляндии'], SE: ['sweden', 'швеция', 'швеции'],
   NO: ['norway', 'норвегия', 'норвегии'], DK: ['denmark', 'дания'], IS: ['iceland', 'исландия'],
@@ -1246,7 +1301,7 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
 function collectSingBoxFailoverOutbounds(selectedNode) {
   const supported = new Set(['vless', 'vmess', 'trojan', 'shadowsocks', 'hysteria2', 'tuic']);
   const others = catalogNodes
-    .filter(node => node && node.id !== selectedNode.id && node.availability !== 'unreachable')
+    .filter(node => node && node.id !== selectedNode.id && node.availability !== 'unreachable' && !nodeLists.black.includes(node.id))
     .sort((a, b) => {
       const aReachable = a.availability === 'reachable';
       const bReachable = b.availability === 'reachable';
@@ -1364,14 +1419,36 @@ function renderCatalog() {
   $('#catalogUpdatedAt').textContent = latest ? `Обновлено ${new Date(latest).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' })}` : 'Ещё не обновлялись';
   const protocol = $('#catalogProtocolFilter').value;
   const query = $('#catalogSearch').value.trim().toLowerCase();
-  const shown = sorted.filter(node => (protocol === 'all' || node.protocol === protocol) && (!query || `${node.name} ${node.country} ${node.host}`.toLowerCase().includes(query))).slice(0, 500);
-  $('#catalogNodesList').innerHTML = shown.length ? shown.map(node => `
-    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По фильтру ничего не найдено.' : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из источников.'}</div>`;
+  const whiteSet = new Set(nodeLists.white);
+  const blackSet = new Set(nodeLists.black);
+  const matchesSearch = node => (protocol === 'all' || node.protocol === protocol) && (!query || `${node.name} ${node.country} ${node.host}`.toLowerCase().includes(query));
+  const matchesList = node => {
+    const w = whiteSet.has(node.id);
+    const b = blackSet.has(node.id);
+    if (catalogListFilter === 'white') return w;
+    if (catalogListFilter === 'black') return b;
+    if (catalogListFilter === 'both') return w || b;
+    return !b;
+  };
+  const shown = sorted.filter(node => matchesSearch(node) && matchesList(node)).slice(0, 500);
+  $('#catalogNodesList').innerHTML = shown.length ? shown.map(node => {
+    const isWhite = whiteSet.has(node.id);
+    const isBlack = blackSet.has(node.id);
+    const isMain = node.id === activeCatalogNodeId;
+    const badges = `${isMain ? '<span class="node-badge badge-main">ГЛАВНАЯ</span>' : ''}${isWhite ? '<span class="node-badge badge-white">БЕЛЫЙ</span>' : ''}${isBlack ? '<span class="node-badge badge-black">ЧЁРНЫЙ</span>' : ''}`;
+    return `
+    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}${badges}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<span class="node-list-actions"><button class="copy-button node-main-btn${isMain ? ' active' : ''}" data-main-node="${escapeAttr(node.id)}" title="Выбирать этот узел большой кнопкой на главном экране">${isMain ? 'На главной ✓' : 'На главный экран'}</button><button class="copy-button node-white-btn${isWhite ? ' active' : ''}" data-list-white="${escapeAttr(node.id)}" title="Белый список: доверенные узлы">${isWhite ? 'В белом ✓' : 'В белый'}</button><button class="copy-button node-black-btn${isBlack ? ' active' : ''}" data-list-black="${escapeAttr(node.id)}" title="Чёрный список: скрывать везде">${isBlack ? 'В чёрном ✓' : 'В чёрный'}</button></span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`;
+  }).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По текущим фильтрам ничего не найдено. Попробуйте другой фильтр списка или запрос.' : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из GitHub.'}</div>`;
   document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
     const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
     if (node) copyText(node.uri || JSON.stringify(node.outbound, null, 2));
   }));
   document.querySelectorAll('[data-connect-node]').forEach(button => button.addEventListener('click', () => connectCatalogNode(button.dataset.connectNode)));
+  document.querySelectorAll('[data-main-node]').forEach(button => button.addEventListener('click', () => setActiveCatalogNode(button.dataset.mainNode === activeCatalogNodeId ? '' : button.dataset.mainNode)));
+  document.querySelectorAll('[data-list-white]').forEach(button => button.addEventListener('click', () => toggleNodeList(button.dataset.listWhite, 'white')));
+  document.querySelectorAll('[data-list-black]').forEach(button => button.addEventListener('click', () => toggleNodeList(button.dataset.listBlack, 'black')));
+  const nfW = document.getElementById('nfWhiteCount'); if (nfW) nfW.textContent = nodeLists.white.length;
+  const nfB = document.getElementById('nfBlackCount'); if (nfB) nfB.textContent = nodeLists.black.length;
 }
 async function copyText(value) {
   try { await navigator.clipboard.writeText(value); showToast('Ссылка скопирована'); }
@@ -1409,7 +1486,11 @@ async function connectCatalogNode(nodeId) {
     return;
   }
   const savedApplications = currentRouteApps();
-  const includedApplications = [...new Set(Array.isArray(savedApplications) ? savedApplications : [])].filter(value => typeof value === 'string' && /^[A-Za-z0-9_.]+$/.test(value));
+  let includedApplications = [...new Set(Array.isArray(savedApplications) ? savedApplications : [])].filter(value => typeof value === 'string' && /^[A-Za-z0-9_.]+$/.test(value));
+  if (!includedApplications.length && typeof appSelections === 'object' && appSelections) {
+    const fallback = appSelections[selectedId] || Object.values(appSelections).find(v => Array.isArray(v) && v.length);
+    if (Array.isArray(fallback)) includedApplications = [...new Set(fallback)].filter(value => typeof value === 'string' && /^[A-Za-z0-9_.]+$/.test(value));
+  }
   if (!includedApplications.length) {
     showView('routing');
     notifyUser({ severity: 'warning', title: 'Не выбраны приложения для VPN', message: 'Сначала отметьте приложения в разделе «Маршрутизация», затем вернитесь в каталог и нажмите подключение ещё раз.', source: 'sing-box', details: { Узел: node.name } });
@@ -1502,7 +1583,7 @@ async function probeCatalogNodes(force = false) {
   if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) return { checked: 0, removed: 0, skipped: catalogNodes.length, pending: 0, unavailable: true };
   const now = Date.now();
   if (!force && now - catalogLastProbeAt < 20 * 60 * 1000) return { checked: 0, removed: 0, skipped: 0 };
-  const allCandidates = catalogNodes.filter(node => node.host && node.port).sort((a, b) => Date.parse(a.checkedAt || 0) - Date.parse(b.checkedAt || 0));
+  const allCandidates = catalogNodes.filter(node => node.host && node.port && !nodeLists.black.includes(node.id)).sort((a, b) => Date.parse(a.checkedAt || 0) - Date.parse(b.checkedAt || 0));
   const candidates = allCandidates.slice(0, 12);
   if (!candidates.length) return { checked: 0, removed: 0, skipped: 0, udpSkipped: 0, pending: 0 };
   $('#catalogNodeTitle').textContent = `Проверяем доступность · ${candidates.length}`;
@@ -1619,6 +1700,11 @@ $('#probeCatalog').addEventListener('click', async event => {
   finally { button.disabled = false; button.innerHTML = '<span>◉</span> Обновить пинг'; }
 });
 $('#catalogProtocolFilter').addEventListener('change', renderCatalog);
+document.querySelectorAll('[data-nodefilter]').forEach(button => button.addEventListener('click', () => {
+  catalogListFilter = button.dataset.nodefilter;
+  document.querySelectorAll('[data-nodefilter]').forEach(b => b.classList.toggle('active', b === button));
+  renderCatalog();
+}));
 $('#catalogSearch').addEventListener('input', renderCatalog);
 $('#subscriptionFile').addEventListener('change', async event => {
   const file = event.target.files?.[0];
@@ -1665,12 +1751,15 @@ function openCatalog() {
     console.error('Could not render the local catalog', error);
     showToast('Не удалось показать каталог. Попробуйте очистить его список и открыть снова.');
   }
+  /* build-82: если каталог пуст (первый запуск) — сразу скачать источники с GitHub. */
+  if (!catalogNodes.length) refreshCatalog(false);
 }
 /* build-81: разовая инициализация на загрузке (не внутри showView — иначе
    слушатели плотности плодились бы при каждой навигации). */
 syncHomeOverview();
 syncHomeRegion();
 renderWhitelistState();
+try { renderCatalog(); } catch {}
 (function initDensity() {
   let compact = false;
   try { compact = localStorage.getItem('live-tg-compact') === '1'; } catch {}

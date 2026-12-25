@@ -193,3 +193,22 @@ body.compact-mode .installed-app{padding:7px 10px}
 @media(max-width:720px){.notif-details dl{grid-template-columns:1fr}.notif-stat strong{font-size:20px}.notif-panel{padding:13px}}
 
 @media(max-width:720px){.nav-item[data-view="guide"]{display:none}}
+
+@media(max-width:720px){.nav-item[data-view="guide"]{display:none}}
+/* build-82: удобство серверов, списки узлов */
+.catalog-actions-row{flex-direction:column;align-items:flex-start;gap:8px}
+#serversView .panel{margin-bottom:14px}
+#serversView .server-cards{gap:14px;margin-bottom:14px}
+.catalog-node{flex-wrap:wrap}
+.node-list-filter{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.node-list-filter button{border:1px solid #2b3044;background:#141824;color:#9aa1b5;border-radius:8px;padding:7px 11px;font-size:11px;font-weight:600;cursor:pointer}
+.node-list-filter button.active{background:#2a214b;border-color:#7263c4;color:#d6ccff}
+.node-list-filter .cnt{opacity:.75;font-weight:700;margin-left:4px}
+.node-badge{display:inline-block;margin-left:6px;padding:1px 6px;border-radius:6px;font-size:8px;font-weight:800;letter-spacing:.6px;vertical-align:middle}
+.badge-white{background:#17301f;color:#53d6a0}
+.badge-black{background:#3a1d28;color:#ff7b88}
+.badge-main{background:#2a214b;color:#a18eff}
+.node-list-actions{display:inline-flex;flex-wrap:wrap;gap:6px}
+.node-white-btn.active{background:#17301f;border-color:#2f7d53;color:#53d6a0}
+.node-black-btn.active{background:#3a1d28;border-color:#8a3247;color:#ff7b88}
+.node-main-btn.active{background:#2a214b;border-color:#7263c4;color:#d6ccff}

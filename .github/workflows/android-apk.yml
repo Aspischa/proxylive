@@ -151,6 +151,8 @@ jobs:
           echo "::notice title=APK signature schemes (minSdk 23 verify)::$(grep '^Verified using' apk-signatures-v1.txt | paste -sd'|' -)"
           echo "::notice title=APK signer certificate::$(grep -E '^(Signer #1 certificate (DN|SHA-256 digest))' apk-signatures.txt | paste -sd'|' -)"
           echo "::notice title=APK META-INF signatures::$(unzip -l "$APK" | grep -E 'META-INF/.*\.(SF|RSA|DSA|EC|MF)$' | awk '{print $NF}' | paste -sd' ' -)"
+          unzip -l "$APK" | grep -E 'META-INF/.*\.(SF|RSA|DSA|EC)$' >/dev/null || { echo "::error title=META-INF signature files missing::ColorOS installer requires V1 signature files; apksigner must emit META-INF/*.SF|RSA"; exit 1; }
+          echo "::notice title=APK META-INF zipinfo::$(unzip -Z -v "$APK" 2>/dev/null | grep -B1 -A8 -E 'META-INF/.*\.(SF|RSA)$' | head -c 1500 | tr '\n' ' ' | sed 's/%/%25/g')"
           # Diagnostic (never fails the build): list signing-block pair IDs so
           # unexpected block features (padding pairs etc.) are visible in CI.
           BLOCK_PAIRS="$(python3 - "$APK" <<'PY'
@@ -203,27 +205,6 @@ jobs:
           PY
           )" || BLOCK_PAIRS="parse failed"
           echo "::notice title=APK signing block::${BLOCK_PAIRS}"
-      - name: Normalize signing block (strip verity padding pair)
-        run: |
-          APK=android/app/build/outputs/apk/release/app-release.apk
-          python3 scripts/normalize_apk.py "$APK"
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
-            echo "::error title=apksigner not found::No executable apksigner under $SDK_ROOT/build-tools"
-            exit 1
-          fi
-          # The strip must leave a fully valid V1+V2+V3 signature behind.
-          "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$APK" 2>&1 | tee apk-signatures-normalized.txt || exit 1
-          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures-normalized.txt || { echo "::error title=v1 lost after normalization::"; exit 1; }
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures-normalized.txt || { echo "::error title=v2 lost after normalization::"; exit 1; }
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures-normalized.txt || { echo "::error title=v3 lost after normalization::"; exit 1; }
-          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -n "$ZIPALIGN" ] && [ -x "$ZIPALIGN" ]; then
-            "$ZIPALIGN" -c -v 4 "$APK" >/dev/null || { echo "::error title=zipalign failed after normalization::"; exit 1; }
-          fi
-          echo "::notice title=APK signatures after normalization::$(grep '^Verified using' apk-signatures-normalized.txt | paste -sd'|' -)"
-          echo "Signing block normalized and re-verified for $APK"
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
@@ -289,7 +270,7 @@ jobs:
 
             Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            Build 81 is one integral Android app (no experimental variants): main screen centred on the big connect button with the server region directly below it; Instruction and Notifications at the top of the app; Servers and Catalog merged into one tab; Routing simplified to choosing which installed apps go through the selected server; optional white-list bypass using GitHub-hosted RU rule-sets (SagerNet geoip/geosite); appearance (themes, wallpaper) in Settings.
+            Build 82: fixes the build-81 startup TDZ crash (killed catalog/routing/themes init); removes signing-block normalization surgery so the APK is pure apksigner output with V1+V2+V3 (ColorOS/OnePlus installer requires V1 signature files) and asserts META-INF signature files in CI; white/black node lists with catalog filters; main connect button can use a GitHub catalog node; GitHub sources auto-download on first Servers visit; Routing app list restored.
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz
