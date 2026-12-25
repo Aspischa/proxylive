@@ -18,10 +18,37 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        // Release signing (V1+V2+V3) is wired only for CI builds that have the
+        // keystore password secret. The PKCS12 keystore at
+        // signing/proxylive-release.p12 is password-encrypted; the password
+        // itself is only in the RELEASE_KEYSTORE_PASSWORD Actions secret and
+        // is never committed to Git. Without RELEASE_STORE_FILE (local dev
+        // builds) the release type stays unsigned instead of falling back to
+        // the per-machine debug key, so signatures never silently change.
+        if (System.getenv("RELEASE_STORE_FILE")) {
+            release {
+                storeFile file(System.getenv("RELEASE_STORE_FILE"))
+                storeType "PKCS12"
+                storePassword System.getenv("RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("RELEASE_KEY_ALIAS") ?: "proxylive-release"
+                keyPassword System.getenv("RELEASE_KEY_PASSWORD") ?: System.getenv("RELEASE_STORE_PASSWORD")
+                // V1 (JAR) for widest compatibility, V2 for Android 7+,
+                // V3 for Android 9+ (key rotation / lineage).
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            def releaseSigning = signingConfigs.findByName("release")
+            if (releaseSigning) {
+                signingConfig releaseSigning
+            }
         }
     }
 }

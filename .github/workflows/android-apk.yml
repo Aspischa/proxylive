@@ -28,11 +28,34 @@ jobs:
         run: |
           npm ci
           npm run cap:sync
-      - name: Build debug APK
+      - name: Prepare release signing key (V1+V2+V3)
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$RELEASE_KEYSTORE_PASSWORD" ]; then
+            echo "::error title=Release signing secret missing::Add the RELEASE_KEYSTORE_PASSWORD repository secret (Settings > Secrets and variables > Actions) using the password from the signing backup, then re-run this workflow. The keystore file signing/proxylive-release.p12 is password-encrypted and safe to keep in the repo; the password must never be committed."
+            exit 1
+          fi
+          test -f signing/proxylive-release.p12
+          echo "RELEASE_STORE_FILE=$GITHUB_WORKSPACE/signing/proxylive-release.p12" >> "$GITHUB_ENV"
+          echo "RELEASE_STORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "RELEASE_KEY_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "RELEASE_KEY_ALIAS=proxylive-release" >> "$GITHUB_ENV"
+      - name: Build signed release APK
         working-directory: android
         run: |
           set -o pipefail
-          ./gradlew assembleDebug --stacktrace --console=plain 2>&1 | tee ../android-build.log
+          ./gradlew assembleRelease --stacktrace --console=plain 2>&1 | tee ../android-build.log
+      - name: Verify APK signatures (V1+V2+V3)
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          echo "Using $APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee apk-signatures.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures.txt
+          echo "V1+V2+V3 signing verified for $APK"
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
@@ -49,12 +72,14 @@ jobs:
       - name: Publish APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: live-tg-proxy-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: live-tg-proxy-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
       - name: Package corresponding source
-        run: git archive --format=tar.gz --prefix="Live-TG-Proxy-source-build-${GITHUB_RUN_NUMBER}/" HEAD > "Live-TG-Proxy-source-build-${GITHUB_RUN_NUMBER}.tar.gz"
+        # The (password-encrypted) signing keystore is excluded from the
+        # published source archive; it stays only in the repository.
+        run: git archive --format=tar.gz --prefix="Live-TG-Proxy-source-build-${GITHUB_RUN_NUMBER}/" HEAD -- . ':(exclude)signing/proxylive-release.p12' > "Live-TG-Proxy-source-build-${GITHUB_RUN_NUMBER}.tar.gz"
       - name: Publish source artifact
         uses: actions/upload-artifact@v4
         with:
@@ -72,13 +97,13 @@ jobs:
       - name: Download built APK
         uses: actions/download-artifact@v5
         with:
-          name: live-tg-proxy-debug-apk
+          name: live-tg-proxy-release-apk
       - name: Download corresponding source
         uses: actions/download-artifact@v5
         with:
           name: live-tg-proxy-source
       - name: Prepare build assets
-        run: cp app-debug.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-debug.apk"
+        run: cp app-release.apk "Live-TG-Proxy-build-${GITHUB_RUN_NUMBER}-release.apk"
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -89,6 +114,8 @@ jobs:
           body: |
             Corresponding application source is attached as `Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz`.
             Bundled sing-box/libbox 1.14.11 source and license: https://github.com/SagerNet/sing-box/tree/v1.14.11
+
+            Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
           files: |
-            Live-TG-Proxy-build-${{ github.run_number }}-debug.apk
+            Live-TG-Proxy-build-${{ github.run_number }}-release.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz

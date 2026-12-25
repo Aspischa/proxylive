@@ -8,3 +8,8 @@ android/capacitor-cordova-android-plugins/build/
 *.apk
 *.aab
 artifacts/
+# Signing credentials backup: the keystore password lives ONLY in the
+# RELEASE_KEYSTORE_PASSWORD GitHub Actions secret. Never commit these.
+signing/proxylive-signing.txt
+signing/RELEASE_KEYSTORE_PASSWORD.txt
+*.pem
