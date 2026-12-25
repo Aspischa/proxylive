@@ -149,12 +149,17 @@ public class SingBoxVpnService extends VpnService {
             }
             // Locale only changes libbox's diagnostic language. Skip this optional native call during
             // startup so it cannot block the VPN path before setup; libbox's built-in locale is safe.
-            publishPhase("SB-020", "Создание параметров библиотеки sing-box");
+            publishPhase("SB-021", "Создание объекта параметров libbox");
             SetupOptions setup = new SetupOptions();
+            publishPhase("SB-022", "Передача базового каталога libbox");
             setup.setBasePath(base.getAbsolutePath());
+            publishPhase("SB-023", "Передача рабочего каталога libbox");
             setup.setWorkingPath(work.getAbsolutePath());
+            publishPhase("SB-024", "Передача временного каталога libbox");
             setup.setTempPath(cache.getAbsolutePath());
+            publishPhase("SB-025", "Настройка буфера журналов libbox");
             setup.setLogMaxLines(3000);
+            publishPhase("SB-026", "Настройка режима отладки libbox");
             setup.setDebug(false);
             publishPhase("SB-030", "Вызов libbox.setup");
             Libbox.setup(setup);
