@@ -88,33 +88,28 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew assembleRelease --stacktrace --console=plain 2>&1 | tee ../android-build.log
-      - name: Zipalign and sign APK once (V1+V2+V3)
+      - name: Zipalign and sign APK once (V1+V2, python signer)
         run: |
           UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
           APK=android/app/build/outputs/apk/release/app-release.apk
+          BASE=android/app/build/outputs/apk/release/app-release-base.apk
           test -f "$UNSIGNED"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
           ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ] || [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
-            echo "::error title=Signing tools not found::apksigner=$APKSIGNER zipalign=$ZIPALIGN SDK=$SDK_ROOT"
+          if [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
+            echo "::error title=zipalign not found::No executable zipalign under $SDK_ROOT/build-tools (ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT)"
             exit 1
           fi
-          echo "::notice title=apksigner::$APKSIGNER"
-          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$APK"
-          "$APKSIGNER" sign \
-            --ks signing/proxylive-release.p12 \
-            --ks-pass env:RELEASE_STORE_PASSWORD \
-            --key-pass env:RELEASE_KEY_PASSWORD \
-            --ks-key-alias proxylive-release \
-            --v1-signing-enabled true \
-            --v2-signing-enabled true \
-            --v3-signing-enabled true \
-            --verity-enabled false \
-            --out "$APK.signed" "$APK"
-          mv "$APK.signed" "$APK"
-          echo "Signed $APK once with V1+V2+V3 (RSA-3072 key, so apksig uses SHA-256)"
-      - name: Verify APK signatures (V1+V2+V3)
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$BASE"
+          python3 -m pip install --quiet --break-system-packages cryptography 2>/dev/null || python3 -m pip install --quiet cryptography
+          # V1+V2 only (build-83): ColorOS rejects build-tools apksigner V3
+          # blocks with "Scheme v3: SHA-256 digest of contents did not
+          # verify" (INSTALL_PARSE_FAILED_NO_CERTIFICATES). The project
+          # python signer emits a minimal V1+V2 block with no alignment
+          # padding pair and no pre-block zeros.
+          python3 scripts/python_sign_apk.py --input "$BASE" --output "$APK" --keystore signing/proxylive-release.p12 --schemes v1v2
+          echo "Signed $APK once with V1+V2 (python signer, RSA-3072 project key)"
+      - name: Verify APK signatures (V1+V2)
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -129,12 +124,11 @@ jobs:
             echo "::error title=APK signature verification failed::$1 :: apksigner said: $SUMMARY"
             exit 1
           }
-          # Default verify uses the manifest minSdk (24): v2+v3 must be present.
+          # Default verify uses the manifest minSdk (24): v2 must be present.
           # (At minSdk >= 24 apksigner reports v1 as not verified by design,
           # even when a JAR signature is present, hence the minSdk-to-23 check.)
           "$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1 | tee apk-signatures.txt || fail_verify "apksigner verify exited non-zero"
           grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" apk-signatures.txt || fail_verify "v2 signing not verified"
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" apk-signatures.txt || fail_verify "v3 signing not verified"
           # v1 (JAR) check as seen by pre-Android-7 style verifiers:
           "$APKSIGNER" verify --min-sdk-version 23 --verbose --print-certs "$APK" 2>&1 | tee apk-signatures-v1.txt || fail_verify "apksigner verify (minSdk 23) exited non-zero" apk-signatures-v1.txt
           grep -q "Verified using v1 scheme (JAR signing): true" apk-signatures-v1.txt || fail_verify "v1 (JAR) signing not verified at minSdk 23" apk-signatures-v1.txt
@@ -146,7 +140,7 @@ jobs:
             "$ZIPALIGN" -c -v 4 "$APK" >/dev/null || fail_verify "zipalign check (4) failed"
             "$ZIPALIGN" -c -P 16 -v 4 "$APK" >/dev/null || echo "::warning title=APK not 16KB aligned::zipalign -P 16 check failed; native libraries may need 16KB alignment for Android 15+ 16KB-page devices"
           fi
-          echo "V1+V2+V3 signing verified for $APK"
+          echo "V1+V2 signing verified for $APK"
           echo "::notice title=APK signature schemes (default verify)::$(grep '^Verified using' apk-signatures.txt | paste -sd'|' -)"
           echo "::notice title=APK signature schemes (minSdk 23 verify)::$(grep '^Verified using' apk-signatures-v1.txt | paste -sd'|' -)"
           echo "::notice title=APK signer certificate::$(grep -E '^(Signer #1 certificate (DN|SHA-256 digest))' apk-signatures.txt | paste -sd'|' -)"
@@ -205,6 +199,22 @@ jobs:
           PY
           )" || BLOCK_PAIRS="parse failed"
           echo "::notice title=APK signing block::${BLOCK_PAIRS}"
+      - name: Forensic compare with ColorOS-proven APK (diagnostic only)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          cp "$APK" /tmp/ours.apk
+          echo "::notice title=ours forensic::$(python3 scripts/normalize_apk.py /tmp/ours.apk 2>&1 | grep FORENSIC | head -c 900 | tr '\n' ' ' | sed 's/%/%25/g' || true)"
+          QURL="$(gh api repos/QuattroApps/QuattroApp/releases/latest -q '.assets[] | select(.name | endswith(".apk")) | .browser_download_url' | head -n 1)"
+          echo "Quattro APK URL: $QURL"
+          curl -fsSL --max-time 300 -o /tmp/quattro.apk "$QURL"
+          echo "::notice title=quattro forensic::$(python3 scripts/normalize_apk.py /tmp/quattro.apk 2>&1 | grep FORENSIC | head -c 900 | tr '\n' ' ' | sed 's/%/%25/g' || true)"
+          echo "::notice title=quattro META-INF::$(unzip -l /tmp/quattro.apk | grep -E 'META-INF/.*\.(SF|RSA|DSA|EC|MF)$' | awk '{print $NF}' | paste -sd' ' - || true)"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
+          echo "::notice title=quattro verify::$("$APKSIGNER" verify --verbose --print-certs /tmp/quattro.apk 2>&1 | grep '^Verified using' | paste -sd'|' - || true)"
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
@@ -268,9 +278,9 @@ jobs:
             Corresponding application source is attached as `Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz`.
             Bundled sing-box/libbox 1.14.11 source and license: https://github.com/SagerNet/sing-box/tree/v1.14.11
 
-            Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
+            Signed with the ProxyLive release key using APK Signature Schemes V1+V2 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            Build 82: fixes the build-81 startup TDZ crash (killed catalog/routing/themes init); removes signing-block normalization surgery so the APK is pure apksigner output with V1+V2+V3 (ColorOS/OnePlus installer requires V1 signature files) and asserts META-INF signature files in CI; white/black node lists with catalog filters; main connect button can use a GitHub catalog node; GitHub sources auto-download on first Servers visit; Routing app list restored.
+            Build 83: ColorOS/OnePlus rejects Scheme v3 digests produced by build-tools apksigner (INSTALL_PARSE_FAILED_NO_CERTIFICATES: Scheme v3 SHA-256 digest did not verify), so the APK is now signed V1+V2 only by the project python signer (minimal block, no alignment padding, no pre-block zeros) with CI verification and a META-INF assert; removed the SetupOptions warm-up probe that killed the :singbox process in a restart loop on some devices; clearer white/black catalog lists (full-word buttons, per-tab empty states); more breathing room in Servers/Routing; profile sheet with email/Google/GitHub sign-in options (local profile).
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz

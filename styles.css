@@ -212,3 +212,17 @@ body.compact-mode .installed-app{padding:7px 10px}
 .node-white-btn.active{background:#17301f;border-color:#2f7d53;color:#53d6a0}
 .node-black-btn.active{background:#3a1d28;border-color:#8a3247;color:#ff7b88}
 .node-main-btn.active{background:#2a214b;border-color:#7263c4;color:#d6ccff}
+
+/* build-83: отступы вкладок, списки узлов, профиль */
+#serversView .panel{margin-bottom:20px}
+#serversView .welcome-row{margin-bottom:24px}
+#serversView .catalog-alert{margin-bottom:20px}
+#serversView .server-cards{gap:16px;margin-bottom:20px}
+#serversView .catalog-actions-row{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+#serversView .catalog-hint{display:block}
+#routingView .panel{margin-bottom:18px}
+.node-white-btn{color:#53d6a0}
+.node-black-btn{color:#ff7b88}
+.node-main-btn{color:#a18eff}
+.profile-providers{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+button.top-avatar{border:0;cursor:pointer;font:inherit;color:inherit}

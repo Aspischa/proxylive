@@ -41,32 +41,15 @@ public class ProxyLiveApplication extends Application {
             Log.e(TAG, "libbox touch failed; startup will retry on connect", error);
             return;
         }
-        // Probe SetupOptions construction off the main thread: on some
-        // devices (ColorOS/Android 16) the first native constructor call
-        // wedges forever, and wedging the Application main thread would
-        // prevent the :singbox service from ever starting. The probe runs
-        // on a daemon thread with a timeout; its outcome is logged either
-        // way so diagnostics show whether construction works at all.
-        Thread probe = new Thread(() -> {
-            try {
-                Object created = new io.nekohasekai.libbox.SetupOptions();
-                appendWarmupLog("setupoptions-ok ref=" + System.identityHashCode(created));
-            } catch (Throwable error) {
-                appendWarmupLog("setupoptions-failed: " + error);
-                Log.e(TAG, "libbox SetupOptions probe failed", error);
-            }
-        }, "libbox-setupoptions-probe");
-        probe.setDaemon(true);
-        probe.start();
-        try {
-            probe.join(3000);
-        } catch (InterruptedException ignored) {
-            Thread.currentThread().interrupt();
-        }
-        if (probe.isAlive()) {
-            appendWarmupLog("setupoptions-timeout after 3000ms");
-            Log.w(TAG, "libbox SetupOptions probe timed out; continuing Application start");
-        }
+        appendWarmupLog("warmup-ok");
+        // NOTE (build-83): no SetupOptions probe here anymore. Creating it
+        // from Application.onCreate backfired twice: on the main thread it
+        // wedged forever on ColorOS (service never started), and on a
+        // background daemon thread it broke gomobile Seq initialization and
+        // killed the :singbox process in a restart loop on other devices
+        // (warmup.log showed repeated start/touch-ok with no progress).
+        // The service creates SetupOptions itself in ensureLibboxSetup
+        // (SB-021) on its worker thread, which is where it works.
     }
 
     private void appendWarmupLog(String line) {

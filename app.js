@@ -78,6 +78,76 @@ function setActiveCatalogNode(id) {
   try { renderCatalog(); } catch {}
   if (activeCatalogNodeId && typeof showToast === 'function') showToast('Этот узел теперь выбирается на главном экране');
 }
+
+/* build-83: профиль — вход по почте / Google / GitHub (локальный профиль
+   на устройстве; серверной синхронизации нет, провайдер открывается в
+   браузере, после чего имя подтверждается здесь). */
+let profileData = (() => { try { return JSON.parse(localStorage.getItem('live-tg-profile-v1') || 'null'); } catch { return null; } })();
+let pendingProvider = 'email';
+function profileProviderLabel(p) { return p === 'google' ? 'Google' : p === 'github' ? 'GitHub' : p === 'email' ? 'почта' : ''; }
+function renderProfile() {
+  const letter = profileData && profileData.name ? profileData.name.trim().charAt(0).toUpperCase() : 'P';
+  const top = document.getElementById('profileButton'); if (top) top.textContent = letter;
+  const av = document.querySelector('.profile .avatar'); if (av) av.textContent = letter;
+  const nm = document.querySelector('.profile strong'); if (nm) nm.textContent = profileData && profileData.name ? profileData.name : 'Мой профиль';
+  const sub = document.querySelector('.profile span'); if (sub) sub.textContent = profileData ? `Вход: ${profileProviderLabel(profileData.provider)}` : 'Бесплатный план';
+  const st = document.getElementById('profileStateText');
+  if (st) st.textContent = profileData
+    ? `Вы вошли: ${profileData.name}${profileData.email ? ' · ' + profileData.email : ''} (${profileProviderLabel(profileData.provider)})`
+    : 'Вы не вошли. Выберите способ входа:';
+  const lo = document.getElementById('profileLogout'); if (lo) lo.hidden = !profileData;
+}
+function openProfileSheet() {
+  renderProfile();
+  const b = document.getElementById('profileBackdrop');
+  if (b) { b.classList.add('open'); b.setAttribute('aria-hidden', 'false'); }
+}
+function closeProfileSheet() {
+  const b = document.getElementById('profileBackdrop');
+  if (b) { b.classList.remove('open'); b.setAttribute('aria-hidden', 'true'); }
+}
+function openProviderAuth(provider) {
+  pendingProvider = provider;
+  const submit = document.getElementById('profileSubmit');
+  if (submit) submit.textContent = provider === 'google' ? 'Войти через Google (подтвердить)' : 'Войти через GitHub (подтвердить)';
+  const url = provider === 'google' ? 'https://accounts.google.com/signin' : 'https://github.com/login';
+  try {
+    if (window.Capacitor?.Plugins?.Browser?.open) window.Capacitor.Plugins.Browser.open({ url });
+    else window.open(url, '_blank', 'noopener');
+  } catch { window.open(url, '_blank', 'noopener'); }
+  showToast('Откроется сайт провайдера — войдите там, затем укажите имя здесь и нажмите кнопку входа');
+}
+function saveProfile(provider, name, email) {
+  profileData = { provider, name: name.trim(), email: (email || '').trim(), ts: Date.now() };
+  try { localStorage.setItem('live-tg-profile-v1', JSON.stringify(profileData)); } catch {}
+  renderProfile();
+}
+document.getElementById('profileButton')?.addEventListener('click', openProfileSheet);
+document.getElementById('profileClose')?.addEventListener('click', closeProfileSheet);
+document.getElementById('profileBackdrop')?.addEventListener('click', event => { if (event.target.id === 'profileBackdrop') closeProfileSheet(); });
+document.getElementById('profileGoogle')?.addEventListener('click', () => openProviderAuth('google'));
+document.getElementById('profileGithub')?.addEventListener('click', () => openProviderAuth('github'));
+document.getElementById('profileLogout')?.addEventListener('click', () => {
+  profileData = null;
+  pendingProvider = 'email';
+  try { localStorage.removeItem('live-tg-profile-v1'); } catch {}
+  const submit = document.getElementById('profileSubmit'); if (submit) submit.textContent = 'Войти по почте';
+  renderProfile();
+  showToast('Вы вышли из профиля');
+});
+document.getElementById('profileForm')?.addEventListener('submit', event => {
+  event.preventDefault();
+  const name = document.getElementById('profileName')?.value || '';
+  const email = document.getElementById('profileEmail')?.value || '';
+  const err = document.getElementById('profileError');
+  if (!name.trim()) { if (err) err.textContent = 'Укажите ваше имя'; return; }
+  if (pendingProvider === 'email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) { if (err) err.textContent = 'Укажите корректный адрес электронной почты'; return; }
+  if (err) err.textContent = '';
+  saveProfile(pendingProvider, name, pendingProvider === 'email' ? email : '');
+  closeProfileSheet();
+  showToast(`Вы вошли: ${profileData.name}`);
+});
+renderProfile();
 const baseServers = [
   { id: 'hel', name: 'Хельсинки', country: 'Финляндия', flag: '🇫🇮', ping: 24, city: 'Helsinki', tag: 'Популярный' },
   { id: 'sto', name: 'Стокгольм', country: 'Швеция', flag: '🇸🇪', ping: 38, city: 'Stockholm' },
@@ -614,7 +684,7 @@ $('#notifications').addEventListener('click', () => showView('notifications'));
   });
   renderWhitelistState();
 })();
-document.querySelector('.more-button').addEventListener('click', () => showToast('Профиль: бесплатный план'));
+document.querySelector('.more-button')?.addEventListener('click', () => { if (typeof openProfileSheet === 'function') openProfileSheet(); else showToast('Профиль: бесплатный план'); });
 document.querySelector('.dots').addEventListener('click', () => showToast('Статистика сбрасывается ежедневно'));
 
 // Appearance is stored independently from proxy/server configuration.
@@ -1437,8 +1507,8 @@ function renderCatalog() {
     const isMain = node.id === activeCatalogNodeId;
     const badges = `${isMain ? '<span class="node-badge badge-main">ГЛАВНАЯ</span>' : ''}${isWhite ? '<span class="node-badge badge-white">БЕЛЫЙ</span>' : ''}${isBlack ? '<span class="node-badge badge-black">ЧЁРНЫЙ</span>' : ''}`;
     return `
-    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}${badges}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<span class="node-list-actions"><button class="copy-button node-main-btn${isMain ? ' active' : ''}" data-main-node="${escapeAttr(node.id)}" title="Выбирать этот узел большой кнопкой на главном экране">${isMain ? 'На главной ✓' : 'На главный экран'}</button><button class="copy-button node-white-btn${isWhite ? ' active' : ''}" data-list-white="${escapeAttr(node.id)}" title="Белый список: доверенные узлы">${isWhite ? 'В белом ✓' : 'В белый'}</button><button class="copy-button node-black-btn${isBlack ? ' active' : ''}" data-list-black="${escapeAttr(node.id)}" title="Чёрный список: скрывать везде">${isBlack ? 'В чёрном ✓' : 'В чёрный'}</button></span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`;
-  }).join('') : `<div class="apps-empty">${catalogNodes.length ? 'По текущим фильтрам ничего не найдено. Попробуйте другой фильтр списка или запрос.' : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из GitHub.'}</div>`;
+    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}${badges}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<span class="node-list-actions"><button class="copy-button node-main-btn${isMain ? ' active' : ''}" data-main-node="${escapeAttr(node.id)}" title="Выбирать этот узел большой кнопкой на главном экране">${isMain ? 'На главной ✓' : 'На главный экран'}</button><button class="copy-button node-white-btn${isWhite ? ' active' : ''}" data-list-white="${escapeAttr(node.id)}" title="Белый список: доверенные узлы">${isWhite ? 'В белом списке ✓' : 'В белый список'}</button><button class="copy-button node-black-btn${isBlack ? ' active' : ''}" data-list-black="${escapeAttr(node.id)}" title="Чёрный список: скрывать везде">${isBlack ? 'В чёрном списке ✓' : 'В чёрный список'}</button></span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`;
+  }).join('') : `<div class="apps-empty">${catalogNodes.length ? (catalogListFilter === 'white' ? 'Белый список пуст. Во вкладке «Каталог» нажмите «В белый список» у нужного узла.' : catalogListFilter === 'black' ? 'Чёрный список пуст. Во вкладке «Каталог» нажмите «В чёрный список» у узла, который нужно скрыть.' : catalogListFilter === 'both' ? 'Нет узлов ни в белом, ни в чёрном списке. Добавляйте узлы кнопками во вкладке «Каталог».' : 'По текущим фильтрам ничего не найдено. Попробуйте другой запрос.') : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из GitHub.'}</div>`;
   document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
     const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
     if (node) copyText(node.uri || JSON.stringify(node.outbound, null, 2));
