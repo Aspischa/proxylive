@@ -13,3 +13,5 @@ artifacts/
 signing/proxylive-signing.txt
 signing/RELEASE_KEYSTORE_PASSWORD.txt
 *.pem
+__pycache__/
+*.pyc

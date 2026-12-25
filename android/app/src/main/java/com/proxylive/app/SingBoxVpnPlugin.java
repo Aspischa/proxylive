@@ -376,12 +376,12 @@ public class SingBoxVpnPlugin extends Plugin {
             state = "disconnected";
             error = "VPN-служба остановилась; нажмите подключение ещё раз.";
         }
-        if (error != null && !error.isEmpty()) {
+        if (!"connected".equals(state)) {
             // Surface the on-disk startup trail and watchdog dump: the shared
             // prefs alone can lag behind a wedged native thread, the files
             // written by the service process cannot. Same-app files are
             // readable here (same UID, cross-process).
-            StringBuilder enriched = new StringBuilder(error);
+            StringBuilder enriched = new StringBuilder(error == null ? "" : error);
             String trail = readTail(new File(getContext().getFilesDir(), "startup-trail.log"), 1200).trim();
             if (!trail.isEmpty()) enriched.append("\nФазы старта:\n").append(trail);
             String dump = readTail(new File(getContext().getFilesDir(), "watchdog-dump.txt"), 1800).trim();
@@ -394,6 +394,7 @@ public class SingBoxVpnPlugin extends Plugin {
         }
         result.put("state", state);
         result.put("error", error);
+        result.put("updatedAt", updatedAt);
         call.resolve(result);
     }
 

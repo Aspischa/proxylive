@@ -1146,7 +1146,7 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
       rules: bootstrapDomains.length ? [{ domain: bootstrapDomains, action: 'route', server: 'bootstrap-dns' }] : [],
       final: 'remote-dns'
     },
-    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: true, stack: 'system', include_package: packages }],
+    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: false, stack: 'system', include_package: packages }],
     outbounds: candidates.length > 1
       ? [...candidates, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }, proxyGroup]
       : [proxyGroup, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }],
@@ -1343,6 +1343,7 @@ async function connectCatalogNode(nodeId) {
     if (!failoverOutbounds.length) failoverOutbounds.push({ ...JSON.parse(JSON.stringify(outbound)), tag: 'proxy-1' });
     const config = buildSingBoxConfig(failoverOutbounds, includedApplications);
     await singBoxVpn.saveNode({ id, name: node.name, config: JSON.stringify(config) });
+    const attemptStart = Date.now();
     await singBoxVpn.connect({ id, includedApplications });
     startRequested = true;
     let engineStatus = { state: 'connecting' };
@@ -1351,7 +1352,13 @@ async function connectCatalogNode(nodeId) {
       engineStatus = await singBoxVpn.status();
       if (engineStatus.state === 'connected') break;
       if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог запустить этот профиль');
-      if (engineStatus.state === 'disconnected') throw new Error(engineStatus.error || 'Android остановил VPN-службу до установления туннеля. Разрешение VPN при этом могло быть уже выдано — подробности и фаза остановки смотрите в отчёте для диагностики ниже.');
+      if (engineStatus.state === 'disconnected') {
+        const statusUpdatedAt = Number(engineStatus.updatedAt || 0);
+        // Ignore a stale "disconnected" written before this attempt (previous
+        // session) while the service is still starting up.
+        if (statusUpdatedAt && statusUpdatedAt < attemptStart - 2000) continue;
+        throw new Error(engineStatus.error || 'Android остановил VPN-службу до установления туннеля. Разрешение VPN при этом могло быть уже выдано — подробности и фаза остановки смотрите в отчёте для диагностики ниже.');
+      }
     }
     if (engineStatus.state !== 'connected') throw new Error(`VPN не запустился за 45 секунд. Код и этап: ${engineStatus.error || 'SB-UNKNOWN · приложение не получило состояние службы'}. Сообщите этот код для диагностики.`);
     // Check once more so immediate libbox errors after TUN creation are shown to the user.

@@ -132,7 +132,7 @@ public class SingBoxVpnService extends VpnService {
                         // surfaced by the plugin status call); halt this
                         // (:singbox) process so the next attempt starts clean.
                         publishQuietlyWithTimeout("error", truncateDetail(detail));
-                        Runtime.getRuntime().halt(70);
+                        android.os.Process.killProcess(android.os.Process.myPid());
                         return;
                     }
                     publishQuietlyWithTimeout("connecting", truncateDetail(detail));
@@ -140,7 +140,7 @@ public class SingBoxVpnService extends VpnService {
                 } catch (Throwable loopError) {
                     if (System.currentTimeMillis() - phaseStartMs >= 30000
                             && "connecting".equals(state)) {
-                        Runtime.getRuntime().halt(70);
+                        android.os.Process.killProcess(android.os.Process.myPid());
                         return;
                     }
                 }

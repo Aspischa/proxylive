@@ -89,6 +89,94 @@ def chunked_digest(data, block_start, block_end, cd_off, eocd_pos):
     return hashlib.sha256(b"".join(chunk_hashes)).digest()
 
 
+def parse_attr_list(blob):
+    out = []
+    off = 0
+    while off + 4 <= len(blob):
+        entry, off = rdlen(blob, off)
+        if len(entry) >= 4:
+            out.append("{}={}B:{}".format(hex(u32(entry, 0)), len(entry) - 4, entry[4:12].hex()))
+        else:
+            out.append("bad{}B".format(len(entry)))
+    return ",".join(out) or "none"
+
+
+def count_lp_items(blob):
+    n = 0
+    off = 0
+    while off < len(blob):
+        _, off = rdlen(blob, off)
+        n += 1
+    return n
+
+
+def digest_algos(dig_blob):
+    algos = []
+    off = 0
+    while off < len(dig_blob):
+        entry, off = rdlen(dig_blob, off)
+        algos.append(hex(u32(entry, 0)))
+    return ",".join(algos) or "none"
+
+
+def scheme_forensic(pid, value):
+    """Human-readable dump of signer signed_data structures (forensic only)."""
+    parts = []
+    try:
+        signers, _ = rdlen(value, 0)
+        off = 0
+        while off < len(signers):
+            signer, off = rdlen(signers, off)
+            sd, o = rdlen(signer, 0)
+            sd_end_in_signer = o
+            dig_blob, o = rdlen(sd, 0)
+            cert_blob, o = rdlen(sd, o)
+            ncerts = count_lp_items(cert_blob)
+            algos = digest_algos(dig_blob)
+            if pid == 0x7109871A:
+                attr_blob, o = rdlen(sd, o)
+                parts.append("v2[algos={} certs={} attrs={} sd_trailing={}]".format(
+                    algos, ncerts, parse_attr_list(attr_blob), len(sd) - o))
+            else:
+                mn = u32(sd, o)
+                mx = u32(sd, o + 4)
+                o += 8
+                attr_blob, o = rdlen(sd, o)
+                smn = u32(signer, sd_end_in_signer)
+                smx = u32(signer, sd_end_in_signer + 4)
+                parts.append("v3[algos={} certs={} sd_min={} sd_max={} signer_min={} signer_max={} attrs={} sd_trailing={}]".format(
+                    algos, ncerts, mn, mx, smn, smx, parse_attr_list(attr_blob), len(sd) - o))
+    except Exception as exc:
+        parts.append("parse-error:{}".format(exc))
+    return ";".join(parts)
+
+
+def chunked_digest_variant(data, block_start, block_end, cd_off, eocd_pos, presec_zeros=0, per_section=False):
+    eocd_mod = bytearray(data[eocd_pos:])
+    struct.pack_into("<I", eocd_mod, 16, block_start)
+    sections = [
+        bytes(data[:block_start - presec_zeros]),
+        bytes(data[block_end:cd_off]),
+        bytes(data[cd_off:eocd_pos]),
+        bytes(eocd_mod),
+    ]
+    chunk_hashes = []
+
+    def feed(chunk):
+        chunk_hashes.append(hashlib.sha256(
+            b"\xa5" + struct.pack("<I", len(chunk)) + chunk).digest())
+
+    if per_section:
+        for sec in sections:
+            for off in range(0, len(sec), CHUNK):
+                feed(sec[off:off + CHUNK])
+    else:
+        stream = b"".join(sections)
+        for off in range(0, len(stream), CHUNK):
+            feed(stream[off:off + CHUNK])
+    return hashlib.sha256(b"".join(chunk_hashes)).digest()
+
+
 def parse_apk(data):
     eocd_pos = data.rfind(b"PK\x05\x06")
     if eocd_pos < 0:
@@ -179,6 +267,37 @@ def main():
             pair_ids, zeros, match_before,
         )
     )
+    # Extended forensic dump as a workflow annotation (visible via API).
+    try:
+        eocd_comment_len = struct.unpack_from("<H", data, info["eocd_pos"] + 20)[0]
+        eocd_count = struct.unpack_from("<H", data, info["eocd_pos"] + 10)[0]
+        block_total = info["block_end"] - info["block_start"]
+        scheme_dump = " ".join(
+            scheme_forensic(pid, raw[12:]) for pid, raw in pairs
+            if pid in (0x7109871A, 0xF05368C0))
+        model = "continuous"
+        if stored and not all(match_before.values()):
+            for label, kwargs in (
+                ("per-section", {"per_section": True}),
+                ("no-preblock-zeros", {"presec_zeros": zeros}),
+            ):
+                alt = chunked_digest_variant(
+                    data, info["block_start"], info["block_end"],
+                    info["cd_off"], info["eocd_pos"], **kwargs)
+                if all(alt == d for d in stored.values()):
+                    model = label
+                    break
+            else:
+                model = "none"
+        notice = (
+            "pairs={} block_total={} block_start_mod4096={} pre_block_zeros={} "
+            "cd_entries={} eocd_comment={} digest_model_match={} {}"
+        ).format(
+            pair_ids, block_total, info["block_start"] % 4096, zeros,
+            eocd_count, eocd_comment_len, model, scheme_dump)
+        print("::notice title=APK signing forensic::" + notice.replace("%", "%25"))
+    except Exception as exc:
+        print("::warning title=APK signing forensic failed::" + str(exc).replace("%", "%25"))
 
     kept = [(pid, raw) for pid, raw in pairs if pid != VERITY_PADDING_BLOCK_ID]
     removed = len(pairs) - len(kept)
