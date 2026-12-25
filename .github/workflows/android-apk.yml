@@ -154,6 +154,7 @@ jobs:
             "$ZIPALIGN" -c -P 16 -v 4 "$APK" >/dev/null || echo "::warning title=APK not 16KB aligned::zipalign -P 16 check failed; native libraries may need 16KB alignment for Android 15+ 16KB-page devices"
           fi
           echo "V1+V2+V3 signing verified for $APK"
+          echo "::notice title=Native lib methods::$(unzip -l "$APK" | grep -E '\.so$' | awk '{print $2, $NF}' | paste -sd'|' -)"
           echo "::notice title=APK signature schemes (default verify)::$(grep '^Verified using' apk-signatures.txt | paste -sd'|' -)"
           echo "::notice title=APK signature schemes (minSdk 23 verify)::$(grep '^Verified using' apk-signatures-v1.txt | paste -sd'|' -)"
           echo "::notice title=APK signer certificate::$(grep -E '^(Signer #1 certificate (DN|SHA-256 digest))' apk-signatures.txt | paste -sd'|' -)"
@@ -297,7 +298,7 @@ jobs:
 
             Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            Build 97: 16KB-page device fix (Android 16 / SDK 36 test device wedges on the very first gomobile crosscall while the 4KB Tecno works — the bundled .so was only 4KB-aligned). CI zipalign now aligns native libraries to 16KB pages (-P 16) and the manifest forces extractNativeLibs=true so the loader maps extracted libraries regardless of APK alignment; the python signer copies entries verbatim so alignment survives signing. Page size is now detected by scanning OsConstants fields (SB-010 trail). Home screen: real-time tunnel latency — while connected, generate_204 is re-probed every 5s and the ping line + ЗАДЕРЖКА card update live with a timestamp. Stage captions strengthened: brighter per-step phase подписей plus the live phase text mirrored into the status subtitle; log phase lines no longer duplicate the SB code. Includes build-92..96 auto-recovery. Signing unchanged (python signer V1+V2+V3).
+            Build 99: REVERT the build-97/98 packaging change that made build-98 uninstallable on the Android 16 test device (INSTALL_PARSE_FAILED_NO_CERTIFICATES: v3 SHA-256 digest of contents did not verify; the file-manager re-signed copy also failed native-lib extraction). The only packaging diff vs the working builds 85-96 was android:extractNativeLibs="true", which makes AGP store the .so entries DEFLATED (APK 32MB instead of 87MB) — reverted; native libs are STORED + zipaligned again exactly as in builds 85-96. Everything else from 97 stays: live home-screen tunnel ping re-probed every 5s with a timestamp, brighter per-step phase captions plus live phase text in the status subtitle, reflective pageSize scan in the SB-010 trail. Signing unchanged (python signer V1+V2+V3); a CI notice now lists native-lib entry methods for regression spotting.
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz
