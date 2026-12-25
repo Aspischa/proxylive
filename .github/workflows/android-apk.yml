@@ -38,11 +38,12 @@ jobs:
           CAND_RELEASE_SIGNING_PASSWORD: ${{ secrets.RELEASE_SIGNING_PASSWORD }}
           CAND_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           CAND_RELEASE_PASSWORD: ${{ secrets.RELEASE_PASSWORD }}
+          CAND_ASPISCHA: ${{ secrets.ASPISCHA }}
         run: |
           # Diagnostic (no secret values, only names/lengths): helps spot a
           # signing secret stored under a slightly different name or place.
           found=""
-          for spec in "RELEASE_STORE_PASSWORD=$CAND_RELEASE_STORE_PASSWORD" "RELEASE_KEY_PASSWORD=$CAND_RELEASE_KEY_PASSWORD" "KEYSTORE_PASSWORD=$CAND_KEYSTORE_PASSWORD" "SIGNING_PASSWORD=$CAND_SIGNING_PASSWORD" "RELEASE_SIGNING_PASSWORD=$CAND_RELEASE_SIGNING_PASSWORD" "ANDROID_KEYSTORE_PASSWORD=$CAND_ANDROID_KEYSTORE_PASSWORD" "RELEASE_PASSWORD=$CAND_RELEASE_PASSWORD"; do
+          for spec in "RELEASE_STORE_PASSWORD=$CAND_RELEASE_STORE_PASSWORD" "RELEASE_KEY_PASSWORD=$CAND_RELEASE_KEY_PASSWORD" "KEYSTORE_PASSWORD=$CAND_KEYSTORE_PASSWORD" "SIGNING_PASSWORD=$CAND_SIGNING_PASSWORD" "RELEASE_SIGNING_PASSWORD=$CAND_RELEASE_SIGNING_PASSWORD" "ANDROID_KEYSTORE_PASSWORD=$CAND_ANDROID_KEYSTORE_PASSWORD" "RELEASE_PASSWORD=$CAND_RELEASE_PASSWORD" "ASPISCHA=$CAND_ASPISCHA"; do
             cand_name="${spec%%=*}"
             cand_value="${spec#*=}"
             if [ -n "$cand_value" ]; then found="$found $cand_name(len=${#cand_value})"; fi
@@ -50,7 +51,15 @@ jobs:
           if [ -n "$found" ]; then
             echo "::warning title=Other signing secret(s) found::Found secret(s) with non-empty values:$found . The workflow needs RELEASE_KEYSTORE_PASSWORD specifically."
           else
-            echo "::warning title=No signing-like secrets found::None of RELEASE_KEYSTORE_PASSWORD / RELEASE_STORE_PASSWORD / RELEASE_KEY_PASSWORD / KEYSTORE_PASSWORD / SIGNING_PASSWORD / RELEASE_SIGNING_PASSWORD / ANDROID_KEYSTORE_PASSWORD / RELEASE_PASSWORD are set for this workflow."
+            echo "::warning title=No signing-like secrets found::None of RELEASE_KEYSTORE_PASSWORD / RELEASE_STORE_PASSWORD / RELEASE_KEY_PASSWORD / KEYSTORE_PASSWORD / SIGNING_PASSWORD / RELEASE_SIGNING_PASSWORD / ANDROID_KEYSTORE_PASSWORD / RELEASE_PASSWORD / ASPISCHA are set for this workflow."
+          fi
+          # Temporary fallback: the secret was first created under the name
+          # ASPISCHA (the account name typed into the Name field). Use it if
+          # present so signing works; rename it to RELEASE_KEYSTORE_PASSWORD
+          # in repo settings, then this fallback can be removed.
+          if [ -z "$RELEASE_KEYSTORE_PASSWORD" ] && [ -n "$CAND_ASPISCHA" ]; then
+            echo "::warning title=Using fallback secret name::RELEASE_KEYSTORE_PASSWORD is empty but ASPISCHA is set; using it as the keystore password for this run. Please rename the secret to RELEASE_KEYSTORE_PASSWORD in repository settings."
+            RELEASE_KEYSTORE_PASSWORD="$CAND_ASPISCHA"
           fi
           if [ -z "$RELEASE_KEYSTORE_PASSWORD" ]; then
             echo "::error title=Release signing secret missing::The RELEASE_KEYSTORE_PASSWORD repository secret is empty for this run. Add it under Settings > Secrets and variables > Actions > Repository secrets (exact name RELEASE_KEYSTORE_PASSWORD, value = password from signing backup), then re-run. The keystore file signing/proxylive-release.p12 is password-encrypted; the password must never be committed."
