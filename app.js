@@ -95,6 +95,31 @@ async function verifyTunnelDelay(candidateTags = []) {
   }
   return { delay: null, attempts, clashReachable: attempts.some(a => a.httpStatus === 200) };
 }
+async function watchForLateConnect() {
+  // После SB-021/ERR-STALE служба продолжает автоматические перезапуски
+  // в фоне (persisted config + sticky restart до 5 попыток). Если она всё
+  // же поднялась — аккуратно переводим главный экран в «подключено».
+  for (let attempt = 0; attempt < 120; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      const status = await singBoxVpn.status();
+      if (status.state === 'connected') {
+        activeVpnEngine = 'singbox';
+        routeVpnActive = true;
+        renderRouteProfileState();
+        finishConnectStages(true);
+        $('#statusOrb').classList.add('connected');
+        $('#connectText').textContent = 'Отключить';
+        $('#connectButton').classList.add('is-connected');
+        addConnectLog('VPN подключился после повторных попыток инициализации', 'ok', 'SB-040');
+        updateHomePing();
+        showToast('VPN подключён после повторных попыток (подробности во вкладке «Лог»)');
+        return;
+      }
+      if (status.state === 'error') return;
+    } catch {}
+  }
+}
 document.getElementById('homePingRefresh')?.addEventListener('click', async event => {
   const button = event.currentTarget;
   const oldText = button.textContent;
@@ -175,7 +200,7 @@ document.getElementById('logClear')?.addEventListener('click', () => {
 });
 const CONNECT_STEPS = [
   { codes: ['SB-000', 'SB-010'], label: 'Запуск службы VPN' },
-  { codes: ['SB-021', 'SB-022', 'SB-023', 'SB-024', 'SB-025', 'SB-026', 'SB-027', 'SB-028', 'SB-029', 'SB-030', 'SB-040'], label: 'Библиотека sing-box (libbox)' },
+  { codes: ['SB-020', 'SB-021', 'SB-022', 'SB-023', 'SB-024', 'SB-025', 'SB-026', 'SB-027', 'SB-028', 'SB-029', 'SB-030', 'SB-040'], label: 'Библиотека sing-box (libbox)' },
   { codes: ['SB-050', 'SB-060', 'SB-070'], label: 'Запуск ядра sing-box' },
   { codes: ['SB-080', 'SB-085', 'SB-090'], label: 'Создание VPN-интерфейса' },
   { codes: ['VERIFY'], label: 'Проверка трафика через прокси' },
@@ -2019,7 +2044,7 @@ async function connectCatalogNode(nodeId) {
     let engineStatus = { state: 'connecting' };
     let lastPhaseSignature = '';
     let lastPhaseChangeAt = Date.now();
-    for (let attempt = 0; attempt < 90; attempt++) {
+    for (let attempt = 0; attempt < 240; attempt++) {
       await new Promise(resolve => setTimeout(resolve, 500));
       engineStatus = await singBoxVpn.status();
       if (engineStatus.state === 'connected') break;
@@ -2036,18 +2061,22 @@ async function connectCatalogNode(nodeId) {
       const phaseLine = String(engineStatus.error || '').split('\n')[0].replace(/· ЗАВИСЛО.*$/, '').trim();
       const signature = phaseCode + '|' + phaseLine;
       if (signature !== lastPhaseSignature) {
+        const previousPhase = lastPhaseSignature.split('|')[0];
         lastPhaseSignature = signature;
         lastPhaseChangeAt = Date.now();
+        if (phaseCode === 'SB-000' && previousPhase && previousPhase !== 'SB-000') {
+          addConnectLog('Процесс службы перезапущен, инициализация libbox повторяется', 'warn', 'SB-021');
+        }
         if (phaseCode) setConnectStage(phaseCode, phaseLine);
-      } else if (attempt > 10 && Date.now() - lastPhaseChangeAt > 15000) {
+      } else if (attempt > 10 && Date.now() - lastPhaseChangeAt > 20000) {
         const code = phaseCode === 'SB-021' ? 'SB-021' : 'ERR-STALE';
-        addConnectLog('Служба перестала обновлять статус на фазе ' + (phaseCode || 'неизвестна'), 'error', code);
+        addConnectLog('Служба перестала обновлять статус дольше 20 секунд на фазе ' + (phaseCode || 'неизвестна'), 'error', code);
         finishConnectStages(false);
         throw new Error(`Служба sing-box перестала обновлять статус на фазе ${phaseLine || 'SB-UNKNOWN'}. Код: ${code}. Процесс службы мог умереть при создании объекта libbox — полный ход подключения смотрите во вкладке «Лог».`);
       }
     }
     setConnectStage('VERIFY', 'VPN-интерфейс создан, проверяем трафик через прокси');
-    if (engineStatus.state !== 'connected') throw new Error(`VPN не запустился за 45 секунд. Код и этап: ${engineStatus.error || 'SB-UNKNOWN · приложение не получило состояние службы'}. Сообщите этот код для диагностики.`);
+    if (engineStatus.state !== 'connected') throw new Error(`VPN не запустился за 120 секунд (с учётом автоматических перезапусков службы). Код и этап: ${engineStatus.error || 'SB-UNKNOWN · приложение не получило состояние службы'}. Полный ход — во вкладке «Лог».`);
     // Check once more so immediate libbox errors after TUN creation are shown to the user.
     await new Promise(resolve => setTimeout(resolve, 1000));
     engineStatus = await singBoxVpn.status();
@@ -2094,15 +2123,19 @@ async function connectCatalogNode(nodeId) {
     }
   } catch (error) {
     console.error('sing-box catalog connect failed', error);
-    if (startRequested) { try { await singBoxVpn.disconnect(); } catch {} }
-    finishConnectStages(false);
     const failedText = error?.message || '';
     const derivedCode = failedText.includes('SB-021') ? 'SB-021'
       : /перестала обновлять статус/.test(failedText) ? 'ERR-STALE'
-      : /45 секунд/.test(failedText) ? 'ERR-TIMEOUT'
+      : /120 секунд|45 секунд/.test(failedText) ? 'ERR-TIMEOUT'
       : /разрешение VPN|Системное разрешение/.test(failedText) ? 'ERR-PERMISSION'
       : 'ERR-CONFIG';
+    // При флаки-инициализации libbox (SB-021/ERR-STALE) НЕ гасим службу:
+    // она сама перезапускается с сохранённым конфигом до 5 раз, а
+    // watchForLateConnect подхватит успех в фоне.
+    if (startRequested && derivedCode !== 'SB-021' && derivedCode !== 'ERR-STALE') { try { await singBoxVpn.disconnect(); } catch {} }
+    finishConnectStages(false);
     addConnectLog(failedText.split('\n')[0].slice(0, 300), 'error', derivedCode);
+    if (startRequested && (derivedCode === 'SB-021' || derivedCode === 'ERR-STALE')) watchForLateConnect();
     /* Раньше сюда падал только зелёный тост на 2,5 с — например
        «VPN не запустился за 45 секунд. Код и этап: SB-021 · …».
        Теперь это постоянная запись во вкладке «Оповещения». */

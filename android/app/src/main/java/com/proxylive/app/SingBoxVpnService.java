@@ -54,6 +54,10 @@ public class SingBoxVpnService extends VpnService {
     public static final String EXTRA_PACKAGES = "includedApplications";
     private static final String TAG = "LiveTGProxySingBox";
     private static final String CHANNEL_ID = "singbox-vpn";
+    private static final String LAST_CONFIG_FILE = "last-connect-config.json";
+    private static final String LAST_PACKAGES_FILE = "last-connect-packages.txt";
+    private static final String RESTART_COUNT_FILE = "restart-count.txt";
+    private static final int MAX_INIT_RESTARTS = 5;
     private static final Object LIBBOX_SETUP_LOCK = new Object();
     private static volatile boolean libboxSetupComplete;
     public static final String ACTION_STATUS = "com.proxylive.app.SINGBOX_STATUS";
@@ -125,7 +129,7 @@ public class SingBoxVpnService extends VpnService {
                             + "с на фазе, поток " + thread.getName() + ":\n" + captured;
                     writeDumpFile(detail);
                     appendTrail("WATCHDOG " + startupPhaseCode + " stuckMs=" + stuckMs);
-                    if (stuckMs >= 30000) {
+                    if (stuckMs >= 50000) {
                         // The startup thread is wedged and keeps LIBBOX_SETUP_LOCK,
                         // so every later connect attempt would block behind it
                         // forever. The dump is already on disk (watchdog-dump.txt,
@@ -138,7 +142,7 @@ public class SingBoxVpnService extends VpnService {
                     publishQuietlyWithTimeout("connecting", truncateDetail(detail));
                     lastWatchdogDumpMs = System.currentTimeMillis();
                 } catch (Throwable loopError) {
-                    if (System.currentTimeMillis() - phaseStartMs >= 30000
+                    if (System.currentTimeMillis() - phaseStartMs >= 50000
                             && "connecting".equals(state)) {
                         android.os.Process.killProcess(android.os.Process.myPid());
                         return;
@@ -272,6 +276,9 @@ public class SingBoxVpnService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_DISCONNECT.equals(intent.getAction())) {
+            if (intent == null && tryRestartFromPersisted()) {
+                return START_STICKY;
+            }
             // Sticky restart after a watchdog halt (null intent) must not
             // erase the published error with an empty "disconnected".
             if (intent == null && "error".equals(persistedStatusState())) {
@@ -297,6 +304,8 @@ public class SingBoxVpnService extends VpnService {
             fail("Android не разрешил запустить VPN-службу: " + (error.getMessage() == null ? error.toString() : error.getMessage()));
             return START_NOT_STICKY;
         }
+        persistLastConnect(config, allowedPackages);
+        writeRestartCount(0);
         stopping = false;
         publishPhase("SB-000", "Запуск службы sing-box");
         try { new File(getFilesDir(), "watchdog-dump.txt").delete(); } catch (Throwable ignored) { }
@@ -311,6 +320,117 @@ public class SingBoxVpnService extends VpnService {
         return START_STICKY;
     }
 
+    private void persistLastConnect(String config, List<String> packages) {
+        try {
+            try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), LAST_CONFIG_FILE))) {
+                out.write(config.getBytes(StandardCharsets.UTF_8));
+            }
+            StringBuilder joined = new StringBuilder();
+            for (String p : packages) joined.append(p).append('\n');
+            try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), LAST_PACKAGES_FILE))) {
+                out.write(joined.toString().getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void clearPersistedConnect() {
+        try { new File(getFilesDir(), LAST_CONFIG_FILE).delete(); } catch (Throwable ignored) { }
+        try { new File(getFilesDir(), LAST_PACKAGES_FILE).delete(); } catch (Throwable ignored) { }
+        try { new File(getFilesDir(), RESTART_COUNT_FILE).delete(); } catch (Throwable ignored) { }
+    }
+
+    private int readRestartCount() {
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(new File(getFilesDir(), RESTART_COUNT_FILE)))) {
+            String line = reader.readLine();
+            return line == null ? 0 : Integer.parseInt(line.trim());
+        } catch (Throwable ignored) { return 0; }
+    }
+
+    private void writeRestartCount(int count) {
+        try (FileOutputStream out = new FileOutputStream(new File(getFilesDir(), RESTART_COUNT_FILE))) {
+            out.write(String.valueOf(count).getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) { }
+    }
+
+    private String readWholeFile(File file) {
+        try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+            java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+            byte[] chunks = new byte[8192];
+            int n;
+            while ((n = in.read(chunks)) > 0) buffer.write(chunks, 0, n);
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        } catch (Throwable ignored) { return null; }
+    }
+
+    private boolean isInitPhase(String code) {
+        if (code == null) return false;
+        return code.equals("SB-020") || code.startsWith("SB-021") || code.startsWith("SB-022")
+                || code.startsWith("SB-023") || code.startsWith("SB-024") || code.startsWith("SB-025")
+                || code.startsWith("SB-026") || code.startsWith("SB-027") || code.startsWith("SB-028")
+                || code.startsWith("SB-029") || code.startsWith("SB-030");
+    }
+
+    /** First gomobile crosscalls, on this big-stack startup thread and
+     *  before any SetupOptions construction (SFA calls setLocale first;
+     *  we do it here, under the setup lock). Tolerant via reflection: a
+     *  binding without these methods simply skips. */
+    private void initGoRuntimeReflectively() {
+        try {
+            java.lang.reflect.Method setLocale = Libbox.class.getMethod("setLocale", String.class);
+            setLocale.invoke(null, "en");
+            appendTrail("SB-020 setLocale-ok");
+        } catch (Throwable error) {
+            appendTrail("SB-020 setLocale-skip: " + error);
+        }
+        try {
+            java.lang.reflect.Method version = Libbox.class.getMethod("version");
+            Object value = version.invoke(null);
+            appendTrail("SB-020 version-ok: " + value);
+        } catch (Throwable error) {
+            appendTrail("SB-020 version-skip: " + error);
+        }
+    }
+
+    /** Sticky-restart resume: after a native crash or watchdog kill during
+     *  flaky libbox init, the system restarts this foreground service with
+     *  a null intent. Resume from the persisted config a bounded number of
+     *  times instead of dying — init that crashes intermittently (seen on
+     *  ColorOS, SB-021) usually succeeds within a few fresh processes. */
+    private boolean tryRestartFromPersisted() {
+        String config = readWholeFile(new File(getFilesDir(), LAST_CONFIG_FILE));
+        if (config == null || config.isEmpty() || config.length() > 262144) return false;
+        int count = readRestartCount();
+        if (count >= MAX_INIT_RESTARTS) {
+            appendTrail("RESTART-GIVEUP count=" + count);
+            return false;
+        }
+        String packagesText = readWholeFile(new File(getFilesDir(), LAST_PACKAGES_FILE));
+        if (packagesText == null || packagesText.trim().isEmpty()) return false;
+        List<String> packages = new ArrayList<>();
+        for (String p : packagesText.split("\n")) {
+            String t = p.trim();
+            if (!t.isEmpty()) packages.add(t);
+        }
+        if (packages.isEmpty()) return false;
+        allowedPackages = packages;
+        writeRestartCount(count + 1);
+        try {
+            startForeground(48, buildNotification("Повторная инициализация sing-box…"));
+        } catch (Throwable error) {
+            return false;
+        }
+        stopping = false;
+        appendTrail("SB-000R Перезапуск службы после сбоя инициализации, попытка " + (count + 1));
+        publishPhase("SB-000", "Перезапуск службы sing-box (попытка " + (count + 1) + ")");
+        try { new File(getFilesDir(), "watchdog-dump.txt").delete(); } catch (Throwable ignored) { }
+        final String finalConfig = config;
+        Thread startThread = new Thread(null, () -> startCore(finalConfig), "singbox-start", 8 * 1024 * 1024);
+        startupThread = startThread;
+        startPhaseWatchdog(startThread);
+        startThread.start();
+        return true;
+    }
+
     private void ensureLibboxSetup(File base, File work, File cache) throws Exception {
         if (libboxSetupComplete) return;
         synchronized (LIBBOX_SETUP_LOCK) {
@@ -321,6 +441,8 @@ public class SingBoxVpnService extends VpnService {
             }
             // Locale only changes libbox's diagnostic language. Skip this optional native call during
             // startup so it cannot block the VPN path before setup; libbox's built-in locale is safe.
+            publishPhase("SB-020", "Предварительная инициализация рантайма Go");
+            initGoRuntimeReflectively();
             publishPhase("SB-021", "Создание объекта параметров libbox (поток " + Thread.currentThread().getName() + ")");
             SetupOptions setup = new SetupOptions();
             publishPhase("SB-022", "Объект параметров libbox создан, передача базового каталога");
@@ -427,6 +549,7 @@ public class SingBoxVpnService extends VpnService {
                 return;
             }
             publishState("connected", "");
+            writeRestartCount(0);
             mainHandler.removeCallbacks(heartbeat);
             mainHandler.postDelayed(heartbeat, 5000);
             NotificationManager manager = getSystemService(NotificationManager.class);
@@ -438,6 +561,16 @@ public class SingBoxVpnService extends VpnService {
                     + cause.getClass().getSimpleName() + ": "
                     + (cause.getMessage() == null ? cause.toString() : cause.getMessage());
             Log.e(TAG, "sing-box startup failed at " + startupPhaseCode, cause);
+            if (isInitPhase(startupPhaseCode) && readRestartCount() < MAX_INIT_RESTARTS) {
+                // Flaky native init (first gomobile crosscall) on some
+                // devices: a Java-level failure here often succeeds in a
+                // fresh process. Die on purpose — the sticky restart
+                // resumes from the persisted config.
+                appendTrail("RETRY init-phase failure: " + detail);
+                publishState("connecting", startupPhaseCode + " · повторная инициализация sing-box после сбоя (" + cause.getSimpleName() + ")");
+                android.os.Process.killProcess(android.os.Process.myPid());
+                return;
+            }
             fail(detail);
         }
     }
@@ -718,6 +851,7 @@ public class SingBoxVpnService extends VpnService {
 
     private void stopTunnel() {
         stopping = true;
+        clearPersistedConnect();
         mainHandler.removeCallbacks(heartbeat);
         publishState("disconnected", "");
         try { closeCommandServer(); } catch (Exception e) { Log.w(TAG, "Failed to stop sing-box", e); }
@@ -739,6 +873,7 @@ public class SingBoxVpnService extends VpnService {
 
     private void fail(String message) {
         mainHandler.removeCallbacks(heartbeat);
+        clearPersistedConnect();
         publishState("error", message);
         Log.e(TAG, "sing-box error: " + message);
         try { closeCommandServer(); } catch (Exception ignored) { }
