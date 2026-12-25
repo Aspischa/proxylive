@@ -82,11 +82,12 @@ function showView(name, options = {}) {
     view.style.display = active ? 'block' : 'none';
   });
   document.querySelectorAll('.nav-item').forEach(button => button.classList.toggle('active', button.dataset.view === name));
-  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', guide: 'Инструкция', routing: 'Маршрутизация', settings: 'Настройки' };
+  const labels = { overview: 'Обзор', servers: 'Серверы', generator: 'Генератор', catalog: 'Каталог узлов', guide: 'Инструкция', routing: 'Маршрутизация', notifications: 'Оповещения', settings: 'Настройки' };
   $('#pageCrumb').textContent = labels[name] || 'Обзор';
   $('#backButton').classList.toggle('visible', name !== 'overview');
   $('#backButton').setAttribute('aria-hidden', String(name === 'overview'));
   if (name === 'catalog') openCatalog();
+  if (name === 'notifications') renderNotifications();
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 function setConnectionState(state) {
@@ -133,7 +134,281 @@ function connect() {
   }, 1150);
 }
 function disconnect() { setConnectionState('disconnected'); }
-function showToast(text) { $('#toastText').textContent = text; const toast = $('#toast'); toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2500); }
+/* ================= Оповещения: постоянный журнал ошибок =================
+   Раньше любая ошибка показывалась одним зелёным тостом на 2,5 секунды
+   (showToast ниже) и бесследно исчезала — как SB-021 на запуске sing-box.
+   Теперь событие сначала пишется в журнал (localStorage), уже потом
+   дублируется тостом. Ошибки тост не прячет сам: он висит до нажатия
+   «Оповещения →» или закрытия. Вся кодовая база уведомляет через
+   notifyUser()/reportError(), а не голым showToast(). */
+const NOTIF_KEY = 'proxylive-notifications-v1';
+const NOTIF_SEVERITIES = {
+  error: { icon: '✕', label: 'Ошибка' },
+  warning: { icon: '!', label: 'Предупреждение' },
+  success: { icon: '✓', label: 'Успешно' },
+  info: { icon: 'i', label: 'Информация' }
+};
+/* Фазы запуска libbox из SingBoxVpnService.publishPhase(). */
+const SB_PHASE_LABELS = {
+  'SB-000': 'Запуск службы sing-box', 'SB-010': 'Проверка каталогов библиотеки sing-box',
+  'SB-021': 'Создание объекта параметров libbox', 'SB-022': 'Передача базового каталога libbox',
+  'SB-023': 'Передача рабочего каталога libbox', 'SB-024': 'Передача временного каталога libbox',
+  'SB-025': 'Настройка буфера журналов libbox', 'SB-026': 'Настройка режима отладки libbox',
+  'SB-030': 'Вызов libbox.setup', 'SB-040': 'Библиотека sing-box готова',
+  'SB-050': 'Подготовка CommandServer', 'SB-060': 'Запуск CommandServer',
+  'SB-070': 'Проверка профиля и запуск VPN-интерфейса', 'SB-080': 'Чтение параметров TUN от libbox',
+  'SB-090': 'Создание Android VPN-интерфейса'
+};
+let notifications = (() => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(NOTIF_KEY) || '[]');
+    return Array.isArray(parsed) ? parsed.filter(entry => entry && entry.ts) : [];
+  } catch { return []; }
+})();
+let notifFilter = 'all';
+const notifExpanded = new Set();
+let toastEntryId = null;
+
+function saveNotifications() {
+  notifications = notifications.slice(0, 200);
+  try { localStorage.setItem(NOTIF_KEY, JSON.stringify(notifications)); } catch {}
+}
+function parseSbCode(message) {
+  const matches = String(message || '').match(/SB-(?!ERR\b)\d{3}/g) || [];
+  return matches.length ? matches[matches.length - 1] : null;
+}
+function parseSbStage(message, code) {
+  const fromMessage = String(message || '').match(/SB-\d{3}\s*·\s*([^.·]+)/);
+  if (fromMessage && !/^\s*(IllegalState|Runtime|Exception)/i.test(fromMessage[1])) return fromMessage[1].trim();
+  return code ? (SB_PHASE_LABELS[code] || null) : null;
+}
+function notifyUser(input = {}) {
+  const severity = NOTIF_SEVERITIES[input.severity] ? input.severity : 'info';
+  const now = Date.now();
+  const code = input.code || parseSbCode(input.message);
+  const stage = input.stage || parseSbStage(input.message, code);
+  const message = String(input.message || '');
+  const existing = notifications.find(entry => entry.severity === severity && (entry.code || null) === code &&
+    entry.message === message && (now - entry.ts) < 60000);
+  let entry;
+  if (existing) {
+    existing.repeat = (existing.repeat || 1) + 1;
+    existing.ts = now;
+    existing.read = false;
+    if (input.details) existing.details = { ...(existing.details || {}), ...input.details };
+    entry = existing;
+  } else {
+    entry = {
+      id: `n${now.toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+      ts: now, severity, code, stage,
+      title: input.title || NOTIF_SEVERITIES[severity].label,
+      message, source: input.source || 'app',
+      read: !!input.read, repeat: 1, details: input.details || {}
+    };
+    notifications.unshift(entry);
+  }
+  saveNotifications();
+  renderNotifBadges();
+  if (currentView === 'notifications') renderNotifications();
+  if (input.toast !== false) {
+    showToast(entry.message || entry.title, {
+      severity,
+      icon: NOTIF_SEVERITIES[severity].icon,
+      entryId: entry.id,
+      sticky: severity === 'error',
+      duration: severity === 'warning' ? 8000 : 3500
+    });
+  }
+  return entry;
+}
+function reportError(error, fallbackTitle, source = 'app', details = {}) {
+  const message = (error && error.message) || String(error || fallbackTitle || 'Неизвестная ошибка');
+  const code = parseSbCode(message);
+  const entryDetails = { ...details };
+  if (code && !entryDetails['Код'] && SB_PHASE_LABELS[code]) entryDetails['Этап libbox'] = SB_PHASE_LABELS[code];
+  return notifyUser({
+    severity: 'error',
+    title: fallbackTitle || 'Ошибка',
+    message, code, source, details: entryDetails
+  });
+}
+window.ProxyliveNotifications = {
+  notify: notifyUser,
+  reportError,
+  open: entryId => { showView('notifications'); if (entryId) setTimeout(() => highlightNotification(entryId), 60); },
+  list: () => notifications.slice()
+};
+function showToast(text, options = {}) {
+  const toast = $('#toast');
+  if (!toast) return;
+  const severity = NOTIF_SEVERITIES[options.severity] ? options.severity : 'success';
+  toastEntryId = options.entryId || null;
+  if ($('#toastText')) $('#toastText').textContent = text;
+  if ($('#toastIcon')) $('#toastIcon').textContent = options.icon || NOTIF_SEVERITIES[severity].icon;
+  const openButton = $('#toastOpen');
+  if (openButton) openButton.hidden = !toastEntryId;
+  toast.className = `toast show sev-${severity}`;
+  clearTimeout(toastTimer);
+  if (!options.sticky) {
+    toastTimer = setTimeout(() => { toast.classList.remove('show'); toastEntryId = null; }, options.duration || 2500);
+  }
+}
+function hideToast() { clearTimeout(toastTimer); const toast = $('#toast'); if (toast) toast.classList.remove('show'); toastEntryId = null; }
+function renderNotifBadges() {
+  const unread = notifications.filter(entry => !entry.read).length;
+  [['#navNotifBadge'], ['#bellNotifBadge']].forEach(([selector]) => {
+    const badge = $(selector);
+    if (!badge) return;
+    badge.hidden = unread === 0;
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+  });
+  const bell = $('#notifications');
+  if (bell) bell.setAttribute('aria-label', unread ? `Оповещения, непрочитанных: ${unread}` : 'Оповещения');
+}
+function formatNotifTime(ts) {
+  const date = new Date(ts);
+  const diffMin = Math.floor((Date.now() - ts) / 60000);
+  if (diffMin < 1) return 'только что';
+  if (diffMin < 60) return `${diffMin} мин назад`;
+  const hhmm = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  return date.toDateString() === new Date().toDateString() ? `сегодня, ${hhmm}` : `${date.toLocaleDateString('ru-RU')}, ${hhmm}`;
+}
+function notifDiagnosticReport() {
+  const lines = ['Live-TG-Proxy — отчёт для диагностики', `Сформировано: ${new Date().toLocaleString('ru-RU')}`, ''];
+  notifications.slice(0, 30).forEach((entry, index) => {
+    lines.push(`${index + 1}. [${entry.severity.toUpperCase()}]${entry.code ? ` ${entry.code}` : ''}${entry.stage ? ` · ${entry.stage}` : ''} · ${new Date(entry.ts).toLocaleString('ru-RU')}${entry.repeat > 1 ? ` · повторено x${entry.repeat}` : ''}`);
+    lines.push(`   ${entry.title}${entry.message ? ` — ${entry.message}` : ''}`);
+    Object.entries(entry.details || {}).forEach(([key, value]) => lines.push(`   ${key}: ${value}`));
+    lines.push('');
+  });
+  return lines.join('\n');
+}
+function highlightNotification(id) {
+  const card = document.querySelector(`[data-notif-id="${id}"]`);
+  if (!card) return;
+  card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  card.classList.add('highlight');
+  setTimeout(() => card.classList.remove('highlight'), 1800);
+}
+function renderNotifications() {
+  const totalEl = $('#notifStatTotal');
+  if (!totalEl) return;
+  const unread = notifications.filter(entry => !entry.read).length;
+  const errors = notifications.filter(entry => entry.severity === 'error').length;
+  totalEl.textContent = notifications.length;
+  $('#notifStatUnread').textContent = unread;
+  $('#notifStatErrors').textContent = errors;
+
+  const counts = { all: notifications.length, unread };
+  notifications.forEach(entry => { counts[entry.severity] = (counts[entry.severity] || 0) + 1; });
+  const filters = [
+    ['all', 'Все'], ['error', 'Ошибки'], ['warning', 'Предупреждения'],
+    ['success', 'Успех'], ['info', 'Инфо'], ['unread', 'Непрочитанные']
+  ];
+  $('#notifFilters').innerHTML = filters.map(([key, label]) =>
+    `<button type="button" class="notif-fchip${notifFilter === key ? ' active' : ''}" data-notif-filter="${key}">${label}<span class="cnt">${counts[key] || 0}</span></button>`).join('');
+  document.querySelectorAll('[data-notif-filter]').forEach(button => button.addEventListener('click', () => {
+    notifFilter = button.dataset.notifFilter;
+    renderNotifications();
+  }));
+
+  const query = ($('#notifSearch')?.value || '').trim().toLowerCase();
+  const shown = notifications.filter(entry => {
+    if (notifFilter === 'unread' && entry.read) return false;
+    if (notifFilter !== 'all' && notifFilter !== 'unread' && entry.severity !== notifFilter) return false;
+    if (!query) return true;
+    return [entry.code, entry.stage, entry.title, entry.message, entry.source].join(' ').toLowerCase().includes(query);
+  });
+
+  $('#notifEmpty').hidden = shown.length !== 0;
+  $('#notifList').innerHTML = shown.map(entry => {
+    const sev = NOTIF_SEVERITIES[entry.severity] || NOTIF_SEVERITIES.info;
+    const detailRows = [
+      entry.code ? `<dt>Код</dt><dd>${escapeHtml(entry.code)}</dd>` : '',
+      entry.stage ? `<dt>Этап</dt><dd>${escapeHtml(entry.stage)}</dd>` : '',
+      `<dt>Источник</dt><dd>${escapeHtml(entry.source || 'app')}</dd>`,
+      ...Object.entries(entry.details || {}).map(([key, value]) => `<dt>${escapeHtml(key)}</dt><dd>${escapeHtml(value)}</dd>`)
+    ].join('');
+    return `<article class="notif-card sev-${escapeAttr(entry.severity)}${entry.read ? ' is-read' : ''}" data-notif-id="${escapeAttr(entry.id)}">
+      <div class="notif-head" data-notif-toggle="${escapeAttr(entry.id)}">
+        <span class="notif-ico">${escapeHtml(sev.icon)}</span>
+        <div class="notif-main">
+          <div class="notif-title-row"><span class="notif-title">${escapeHtml(entry.title)}</span>${entry.code ? `<span class="notif-code${entry.severity === 'error' ? '' : ' plain'}">${escapeHtml(entry.code)}</span>` : ''}${entry.repeat > 1 ? `<span class="notif-repeat">повтор ×${entry.repeat}</span>` : ''}<span class="notif-time">${escapeHtml(formatNotifTime(entry.ts))}</span></div>
+          ${entry.message ? `<p class="notif-msg">${escapeHtml(entry.message)}</p>` : ''}
+          <div class="notif-meta">${escapeHtml(sev.label)}${entry.stage ? ` · ${escapeHtml(entry.stage)}` : ''} · ${escapeHtml(entry.source || 'app')}</div>
+        </div>
+        ${entry.read ? '' : '<span class="notif-unread" title="Непрочитано"></span>'}
+      </div>
+      <div class="notif-row-actions">
+        <button type="button" data-notif-toggle="${escapeAttr(entry.id)}">Подробнее</button>
+        ${entry.code ? `<button type="button" data-notif-copycode="${escapeAttr(entry.code)}">Копировать код</button>` : ''}
+        <button type="button" class="ghost" data-notif-delete="${escapeAttr(entry.id)}">Удалить</button>
+      </div>
+      <div class="notif-details" ${notifExpanded.has(entry.id) ? '' : 'hidden'}><dl>${detailRows}</dl></div>
+    </article>`;
+  }).join('');
+
+  document.querySelectorAll('[data-notif-toggle]').forEach(el => el.addEventListener('click', () => {
+    const id = el.dataset.notifToggle;
+    if (notifExpanded.has(id)) notifExpanded.delete(id); else notifExpanded.add(id);
+    const entry = notifications.find(item => item.id === id);
+    if (entry && !entry.read) { entry.read = true; saveNotifications(); renderNotifBadges(); }
+    renderNotifications();
+  }));
+  document.querySelectorAll('[data-notif-copycode]').forEach(button => button.addEventListener('click', async event => {
+    event.stopPropagation();
+    try { await navigator.clipboard.writeText(button.dataset.notifCopycode); showToast(`Код ${button.dataset.notifCopycode} скопирован`, { severity: 'success' }); }
+    catch { showToast('Браузер не разрешил доступ к буферу обмена', { severity: 'warning', icon: '!' }); }
+  }));
+  document.querySelectorAll('[data-notif-delete]').forEach(button => button.addEventListener('click', () => {
+    notifications = notifications.filter(entry => entry.id !== button.dataset.notifDelete);
+    notifExpanded.delete(button.dataset.notifDelete);
+    saveNotifications(); renderNotifBadges(); renderNotifications();
+  }));
+}
+/* Привязка управления журналом и кнопки тоста (DOM уже разобран: скрипт в конце body). */
+$('#toastOpen')?.addEventListener('click', () => {
+  const id = toastEntryId;
+  hideToast();
+  showView('notifications');
+  if (id) setTimeout(() => highlightNotification(id), 80);
+});
+$('#notifSearch')?.addEventListener('input', renderNotifications);
+$('#notifMarkAll')?.addEventListener('click', () => {
+  const unread = notifications.filter(entry => !entry.read);
+  if (!unread.length) { showToast('Непрочитанных оповещений нет', { severity: 'info', icon: 'i' }); return; }
+  unread.forEach(entry => { entry.read = true; });
+  saveNotifications(); renderNotifBadges(); renderNotifications();
+  showToast(`Отмечено прочитанными: ${unread.length}`, { severity: 'success' });
+});
+$('#notifClearRead')?.addEventListener('click', () => {
+  const before = notifications.length;
+  notifications = notifications.filter(entry => !entry.read);
+  saveNotifications(); renderNotifBadges(); renderNotifications();
+  showToast(`Очищено прочитанных: ${before - notifications.length}`, { severity: 'info', icon: 'i' });
+});
+$('#notifTest')?.addEventListener('click', () => notifyUser({
+  severity: 'warning', code: 'TEST-001', stage: 'Проверка журнала',
+  title: 'Тестовое оповещение',
+  message: 'Журнал работает: это предупреждение сохранилось во вкладке, отмечено непрочитанным и подсвечивается бейджем.',
+  source: 'ui-test'
+}));
+$('#notifCopyReport')?.addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(notifDiagnosticReport()); showToast('Отчёт для диагностики скопирован', { severity: 'success' }); }
+  catch { showToast('Браузер не разрешил доступ к буферу обмена', { severity: 'warning', icon: '!' }); }
+});
+/* Необработанные ошибки тоже попадают в журнал, а не теряются в консоли. */
+let lastRuntimeError = '';
+let lastRuntimeAt = 0;
+function reportRuntimeError(message, details = {}) {
+  const now = Date.now();
+  if (message === lastRuntimeError && now - lastRuntimeAt < 5000) return;
+  lastRuntimeError = message; lastRuntimeAt = now;
+  reportError(new Error(message), 'Необработанная ошибка', 'runtime', details);
+}
+window.addEventListener('error', event => { if (event.message) reportRuntimeError(event.message, { Файл: event.filename || location.pathname }); });
+window.addEventListener('unhandledrejection', event => reportRuntimeError((event.reason && event.reason.message) || String(event.reason || 'Неизвестная ошибка')));
+renderNotifBadges();
 function openModal() { $('#modalBackdrop').classList.add('open'); $('#modalBackdrop').setAttribute('aria-hidden', 'false'); setTimeout(() => $('#proxyLink').focus(), 80); }
 function closeModal() { $('#modalBackdrop').classList.remove('open'); $('#modalBackdrop').setAttribute('aria-hidden', 'true'); $('#formError').textContent = ''; }
 function parseProxyLink(raw) {
@@ -227,7 +502,7 @@ document.querySelectorAll('.toggle').forEach(toggle => toggle.addEventListener('
   showToast(isOn ? 'Настройка включена' : 'Настройка отключена');
 }));
 $('#helpButton').addEventListener('click', () => showView('guide'));
-$('#notifications').addEventListener('click', () => showToast('Уведомлений пока нет'));
+$('#notifications').addEventListener('click', () => showView('notifications'));
 document.querySelector('.more-button').addEventListener('click', () => showToast('Профиль: бесплатный план'));
 document.querySelector('.dots').addEventListener('click', () => showToast('Статистика сбрасывается ежедневно'));
 
@@ -481,7 +756,7 @@ async function refreshWireGuardProfiles() {
     renderRouteProfileState();
   } catch (error) {
     renderRouteServers();
-    showToast(error?.message || 'Не удалось проверить сохранённые VPN-профили');
+    reportError(error, 'Не удалось проверить сохранённые VPN-профили', 'wireguard');
   }
 }
 async function refreshInstalledApps() {
@@ -494,7 +769,7 @@ async function refreshInstalledApps() {
   } catch (error) {
     installedApps = [];
     renderInstalledApps();
-    showToast(error?.message || 'Android не предоставил список приложений');
+    reportError(error, 'Не удалось получить список приложений', 'android');
   }
 }
 $('#routeServer').addEventListener('change', () => { renderRouteProfileState(); renderInstalledApps(); });
@@ -536,7 +811,7 @@ $('#wireguardFile').addEventListener('change', async event => {
     renderRouteServers();
     showToast('WireGuard-профиль сохранён зашифрованно на устройстве');
   } catch (error) {
-    showToast(error?.message || 'Не удалось импортировать WireGuard .conf');
+    reportError(error, 'Не удалось импортировать WireGuard .conf', 'wireguard');
   }
   event.target.value = '';
 });
@@ -552,7 +827,7 @@ $('#deleteWireguardProfile').addEventListener('click', async () => {
     delete vpnProfiles[id];
     renderRouteServers();
     showToast('WireGuard-профиль удалён');
-  } catch (error) { showToast(error?.message || 'Не удалось удалить профиль'); }
+  } catch (error) { reportError(error, 'Не удалось удалить профиль', 'wireguard'); }
 });
 function openRoutingForServer(id) {
   if (servers.some(server => server.id === id)) {
@@ -588,7 +863,7 @@ async function connectNativeVpn(profileId) {
   } catch (error) {
     routeVpnActive = false;
     renderRouteProfileState();
-    showToast(error?.message || 'Не удалось подключить WireGuard');
+    reportError(error, 'Не удалось подключить WireGuard', 'wireguard', { 'Приложений через VPN': includedApplications.length });
   } finally { $('#routeConnectButton').disabled = false; }
 }
 async function disconnectNativeVpn() {
@@ -608,7 +883,7 @@ async function disconnectNativeVpn() {
     $('#connectText').textContent = 'Подключить';
     $('#connectButton').classList.remove('is-connected');
     showToast(`${engineName} отключён; приложения идут напрямую`);
-  } catch (error) { showToast(error?.message || 'Не удалось отключить VPN'); }
+  } catch (error) { reportError(error, 'Не удалось отключить VPN', activeVpnEngine === 'singbox' ? 'sing-box' : 'wireguard'); }
 }
 $('#routeConnectButton').addEventListener('click', async () => {
   if (!nativeVpn) { showToast('WireGuard VPN доступен только в Android APK'); return; }
@@ -1018,19 +1293,36 @@ function stableNodeProfileId(id) {
   return `catalog-${(hash >>> 0).toString(16)}`;
 }
 async function connectCatalogNode(nodeId) {
-  if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) { showToast('Подключение sing-box доступно в установленном Android-приложении'); return; }
-  if (singBoxConnectInFlight) { showToast('Подождите: подключение уже выполняется'); return; }
+  if (!singBoxVpn || !window.Capacitor?.isNativePlatform?.()) {
+    notifyUser({ severity: 'warning', code: 'SB-001', stage: 'Мост к sing-box недоступен', title: 'sing-box доступен только в Android-приложении', message: 'Подключение sing-box доступно в установленном Android-приложении (Capacitor-плагин SingBoxVpn не найден).', source: 'sing-box' });
+    return;
+  }
+  if (singBoxConnectInFlight) {
+    notifyUser({ severity: 'warning', title: 'Подключение уже выполняется', message: 'Подождите: предыдущий запуск sing-box ещё не завершился.', source: 'sing-box' });
+    return;
+  }
   const node = catalogNodes.find(item => item.id === nodeId);
-  if (!node) { showToast('Узел уже удалён из каталога; обновите список'); return; }
+  if (!node) {
+    notifyUser({ severity: 'warning', title: 'Узел не найден', message: 'Узел уже удалён из каталога; обновите список.', source: 'catalog' });
+    return;
+  }
   let outbound = node.outbound;
   try { if (!outbound && node.uri) outbound = proxyUriToOutbound(node.uri); }
-  catch (error) { showToast(error?.message || 'Не удалось разобрать конфигурацию узла'); return; }
-  if (!outbound) { showToast('Этот формат пока можно только просмотреть или скопировать'); return; }
+  catch (error) {
+    reportError(error, 'Не удалось разобрать конфигурацию узла', 'sing-box', {
+      Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`
+    });
+    return;
+  }
+  if (!outbound) {
+    notifyUser({ severity: 'warning', title: 'Формат узла не поддерживается для подключения', message: 'Этот формат пока можно только просмотреть или скопировать.', source: 'sing-box', details: { Узел: node.name, Протокол: node.protocol } });
+    return;
+  }
   const savedApplications = currentRouteApps();
   const includedApplications = [...new Set(Array.isArray(savedApplications) ? savedApplications : [])].filter(value => typeof value === 'string' && /^[A-Za-z0-9_.]+$/.test(value));
   if (!includedApplications.length) {
     showView('routing');
-    showToast('Сначала отметьте приложения в разделе «Маршрутизация», затем вернитесь в каталог');
+    notifyUser({ severity: 'warning', title: 'Не выбраны приложения для VPN', message: 'Сначала отметьте приложения в разделе «Маршрутизация», затем вернитесь в каталог и нажмите подключение ещё раз.', source: 'sing-box', details: { Узел: node.name } });
     return;
   }
   const button = [...document.querySelectorAll('[data-connect-node]')].find(item => item.dataset.connectNode === nodeId);
@@ -1079,11 +1371,23 @@ async function connectCatalogNode(nodeId) {
     $('#statusOrb').classList.add('connected');
     $('#connectText').textContent = 'Отключить';
     $('#connectButton').classList.add('is-connected');
-    showToast(`Подключено через sing-box · приложений: ${includedApplications.length}`);
+    notifyUser({
+      severity: 'success', title: 'Подключено через sing-box',
+      message: `sing-box запущен · приложений через VPN: ${includedApplications.length}`,
+      source: 'sing-box',
+      details: { Узел: node.name, Протокол: node.protocol, 'Резервных узлов': Math.max(0, failoverOutbounds.length - 1) }
+    });
   } catch (error) {
     console.error('sing-box catalog connect failed', error);
     if (startRequested) { try { await singBoxVpn.disconnect(); } catch {} }
-    showToast(error?.message || 'Не удалось запустить sing-box; приложение продолжает работать');
+    /* Раньше сюда падал только зелёный тост на 2,5 с — например
+       «VPN не запустился за 45 секунд. Код и этап: SB-021 · …».
+       Теперь это постоянная запись во вкладке «Оповещения». */
+    const failedMessage = error?.message || 'Не удалось запустить sing-box; приложение продолжает работать';
+    reportError(error, /VPN не запустился/.test(failedMessage) ? 'VPN не запустился' : 'Ошибка запуска sing-box', 'sing-box', {
+      Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`,
+      'Приложений через VPN': includedApplications.length
+    });
   } finally {
     singBoxConnectInFlight = false;
     if (button) { button.disabled = false; button.textContent = 'Подключить через sing-box'; }
@@ -1181,7 +1485,7 @@ async function refreshCatalog(force = true, onlySourceId = null) {
       showToast(`Источников загружено: ${successful}/${dueSources.length} · новых узлов: ${added} · всего: ${catalogNodes.length}${failed ? ` · ошибок: ${failed}` : ''}`);
     } catch (error) {
       console.error('Catalog refresh failed', error);
-      showToast(error?.message || 'Не удалось обновить каталог; сохранённые узлы оставлены без изменений');
+      reportError(error, 'Не удалось обновить каталог', 'catalog', { Примечание: 'Сохранённые узлы оставлены без изменений' });
     } finally {
       refreshButton.disabled = false;
       refreshButton.innerHTML = '<span>↻</span> Скачать / обновить источники';
@@ -1206,7 +1510,7 @@ $('#probeCatalog').addEventListener('click', async event => {
     if (result.pending) parts.push(`осталось проверить: ${result.pending}`);
     if (result.skipped) parts.push(`без адреса/порта: ${result.skipped}`);
     showToast(parts.join(' · '));
-  } catch (error) { showToast(error?.message || 'Не удалось обновить пинг'); }
+  } catch (error) { reportError(error, 'Не удалось обновить пинг', 'catalog'); }
   finally { button.disabled = false; button.innerHTML = '<span>◉</span> Обновить пинг'; }
 });
 $('#catalogProtocolFilter').addEventListener('change', renderCatalog);
@@ -1226,7 +1530,7 @@ $('#subscriptionFile').addEventListener('change', async event => {
     catalogSourceStatus[sourceUrl] = { updatedAt: new Date().toISOString(), count: nodes.length, error: '' };
     persistCatalog(); renderCatalog();
     showToast(`Импортировано профилей: ${nodes.length}`);
-  } catch (error) { showToast(error?.message || 'Не удалось импортировать файл'); }
+  } catch (error) { reportError(error, 'Не удалось импортировать файл', 'catalog'); }
   event.target.value = '';
 });
 $('#addCatalogSourceForm').addEventListener('submit', event => {

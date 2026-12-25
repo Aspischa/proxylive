@@ -22,6 +22,7 @@
         <button class="nav-item" data-view="catalog"><span class="nav-icon">⌕</span><span class="nav-label">Каталог</span></button>
         <button class="nav-item" data-view="guide"><span class="nav-icon">?</span><span class="nav-label">Инструкция</span></button>
         <button class="nav-item" data-view="routing"><span class="nav-icon">⇄</span><span class="nav-label">Маршрут</span></button>
+        <button class="nav-item" data-view="notifications"><span class="nav-icon">🔔</span><span class="nav-label">Оповещения</span><span class="nav-count" id="navNotifBadge" hidden>0</span></button>
         <button class="nav-item" data-view="settings"><span class="nav-icon">⚙</span><span class="nav-label">Настройки</span></button>
       </nav>
       <div class="sidebar-bottom">
@@ -33,7 +34,7 @@
     <main class="main-area">
       <header class="topbar">
         <div class="topbar-leading"><button class="back-button" id="backButton" type="button" aria-label="Назад" title="Назад"><span aria-hidden="true">←</span></button><div class="crumb"><span>Live-TG-Proxy</span><span class="crumb-slash">/</span><strong id="pageCrumb">Обзор</strong></div></div>
-        <div class="top-actions"><span class="demo-badge"><i></i> ДЕМО-РЕЖИМ</span><button class="icon-button" id="notifications" aria-label="Уведомления"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><i class="notification-dot"></i></button><div class="top-avatar">P</div></div>
+        <div class="top-actions"><span class="demo-badge"><i></i> ДЕМО-РЕЖИМ</span><button class="icon-button" id="notifications" aria-label="Уведомления"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg><span class="bell-badge" id="bellNotifBadge" hidden>0</span></button><div class="top-avatar">P</div></div>
       </header>
 
       <section class="view active" id="overviewView" style="display:block">
@@ -89,6 +90,31 @@
         <div class="disclaimer"><span>ⓘ</span>WireGuard и sing-box — отдельные Android VPN-туннели. Отмеченные приложения направляются через активный туннель, остальные идут напрямую. Только один Android VPN может быть активен одновременно.</div>
       </section>
 
+      <section class="view" id="notificationsView">
+        <div class="welcome-row"><div><div class="eyebrow">ОШИБКИ И СОБЫТИЯ ПРИЛОЖЕНИЯ</div><h1>Оповещения<span class="title-dot">.</span></h1><p class="lead">Сюда попадают все ошибки запуска sing-box/WireGuard, обновления каталога и другие сбои — с кодом, этапом и временем. Ничего не исчезает через 2,5 секунды тостом.</p></div></div>
+        <div class="notif-stats">
+          <div class="stat-card notif-stat"><span>ВСЕГО</span><strong id="notifStatTotal">0</strong></div>
+          <div class="stat-card notif-stat"><span>НЕПРОЧИТАННЫХ</span><strong id="notifStatUnread">0</strong></div>
+          <div class="stat-card notif-stat notif-stat-errors"><span>ОШИБОК</span><strong id="notifStatErrors">0</strong></div>
+        </div>
+        <section class="panel notif-panel">
+          <div class="notif-toolbar">
+            <input id="notifSearch" class="notif-search" type="search" placeholder="Поиск по коду (SB-021), этапу или тексту…" aria-label="Поиск по оповещениям">
+            <div class="notif-filters" id="notifFilters" role="group" aria-label="Фильтр оповещений"></div>
+          </div>
+          <div class="notif-actions">
+            <button type="button" class="secondary-button" id="notifMarkAll">Отметить все прочитанными</button>
+            <button type="button" class="secondary-button" id="notifClearRead">Очистить прочитанные</button>
+            <button type="button" class="link-button" id="notifTest">Проверить журнал</button>
+          </div>
+          <div id="notifList"></div>
+          <div class="notif-empty" id="notifEmpty" hidden><strong>Здесь пока пусто</strong><p>Ошибки подключения через sing-box (например, SB-021 на создании объекта параметров libbox), WireGuard и обновления каталога появятся в этом журнале автоматически и сохранятся после перезапуска приложения.</p></div>
+          <button type="button" class="submit-button notif-copy-report" id="notifCopyReport">Копировать отчёт для диагностики</button>
+          <p class="notif-report-hint">Отчёт содержит код, этап, время и текст последних оповещений — то, что просят прислать в сообщении «Сообщите этот код для диагностики».</p>
+        </section>
+        <div class="disclaimer"><span>ⓘ</span>Журнал хранится только на этом устройстве (localStorage). Секреты прокси и содержимое конфигов в оповещения не записываются.</div>
+      </section>
+
       <section class="view" id="settingsView">
         <div class="welcome-row"><div><div class="eyebrow">ПЕРСОНАЛИЗАЦИЯ</div><h1>Настройки<span class="title-dot">.</span></h1><p class="lead">Меняйте оформление и поведение приложения.</p></div></div>
         <section class="appearance-panel panel"><div class="panel-heading"><div><div class="eyebrow">ОФОРМЛЕНИЕ</div><h2>Выберите стиль</h2></div></div><p class="appearance-copy">Тема приложения и обои настраиваются независимо друг от друга.</p><div class="theme-options" role="group" aria-label="Стиль приложения"><button class="theme-option selected" data-theme-option="violet"><span class="theme-swatch swatch-violet"></span><strong>Фиолетовый</strong><small>Исходный стиль</small></button><button class="theme-option" data-theme-option="ocean"><span class="theme-swatch swatch-ocean"></span><strong>Океан</strong><small>Синий и бирюза</small></button><button class="theme-option" data-theme-option="rose"><span class="theme-swatch swatch-rose"></span><strong>Розовый</strong><small>Тёплый акцент</small></button><button class="theme-option" data-theme-option="forest"><span class="theme-swatch swatch-forest"></span><strong>Мята</strong><small>Зелёный акцент</small></button></div></section>
@@ -99,7 +125,7 @@
   </div>
 
   <div class="modal-backdrop" id="modalBackdrop" aria-hidden="true"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle"><button class="modal-close" id="modalClose" aria-label="Закрыть">×</button><div class="modal-icon">⌁</div><div class="eyebrow">ВАШЕ ПОДКЛЮЧЕНИЕ</div><h2 id="modalTitle">Добавить прокси</h2><p class="modal-description">Вставьте ссылку Telegram-прокси или заполните параметры вручную.</p><form id="proxyForm"><label class="field-label" for="proxyLink">Ссылка прокси</label><div class="input-with-icon"><span>↗</span><input id="proxyLink" placeholder="tg://proxy?server=…" autocomplete="off" /></div><div class="field-divider"><span>или укажите вручную</span></div><div class="form-grid"><label><span class="field-label">Имя сервера</span><input id="proxyName" placeholder="Мой прокси" /></label><label><span class="field-label">Локация</span><input id="proxyLocation" placeholder="Например, Стокгольм" /></label><label><span class="field-label">Адрес сервера</span><input id="proxyHost" placeholder="proxy.example.com" /></label><label><span class="field-label">Порт</span><input id="proxyPort" placeholder="443" inputmode="numeric" /></label></div><label class="field-label" for="proxySecret">Secret</label><input id="proxySecret" placeholder="Введите секрет MTProto" autocomplete="off" /><p class="form-error" id="formError"></p><button class="submit-button" type="submit">Сохранить прокси <span>→</span></button></form><div class="privacy-note">🔒 Параметры остаются в этом браузере</div></section></div>
-  <div class="toast" id="toast"><span>✓</span><span id="toastText">Готово</span></div>
+  <div class="toast" id="toast"><span id="toastIcon">✓</span><span id="toastText">Готово</span><button type="button" id="toastOpen" class="toast-open" hidden>Оповещения →</button></div>
   <script src="app.js"></script>
 </body>
 </html>

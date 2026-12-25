@@ -64,3 +64,70 @@ body.has-wallpaper .stat-card,body.has-wallpaper .panel{background:rgba(16,19,29
   .welcome-row h1{font-size:22px}
   .stat-card{padding:9px}
 }
+
+/* Notifications tab: persistent error journal (build-53) */
+.bell-badge{position:absolute;right:-2px;top:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:99px;background:#ff5c6c;color:#fff;font-size:10px;font-weight:800;display:grid;place-items:center;border:2px solid var(--bg)}
+.bell-badge[hidden]{display:none}
+#navNotifBadge:not([hidden]){display:inline-grid;place-items:center;background:#ff5c6c;color:#fff;border-radius:99px;min-width:18px;margin-left:5px}
+.nav-item .nav-count{min-width:18px}
+.notif-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:14px}
+.notif-stat{padding:14px;text-align:center}
+.notif-stat span{display:block;font-size:9px;letter-spacing:1px;color:var(--muted)}
+.notif-stat strong{display:block;font-size:24px;margin-top:5px;font-family:var(--display)}
+.notif-stat-errors strong{color:#ff7b88}
+.notif-panel{padding:18px}
+.notif-toolbar{display:flex;flex-direction:column;gap:11px;margin-bottom:13px}
+.notif-search{width:100%;height:40px;background:#0c0f17;border:1px solid #292e3d;border-radius:8px;color:#f1f2f6;padding:0 13px;outline:none;font-size:12px}
+.notif-search:focus{border-color:#7263c4}
+.notif-search::placeholder{color:#555c6f}
+.notif-filters{display:flex;flex-wrap:wrap;gap:7px}
+.notif-fchip{border:1px solid #2b3044;background:#141824;color:#9aa1b5;border-radius:99px;padding:7px 12px;font-size:10px;font-weight:700;cursor:pointer}
+.notif-fchip.active{background:#2a214b;border-color:#7b65e8;color:#fff}
+.notif-fchip .cnt{opacity:.7;margin-left:4px}
+.notif-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:15px}
+.notif-actions .secondary-button{flex:0 1 auto}
+.notif-card{background:#0d1019;border:1px solid #242836;border-left:4px solid #3a4058;border-radius:11px;padding:14px 15px;margin-bottom:10px}
+.notif-card.sev-error{border-left-color:#ff5c6c}
+.notif-card.sev-warning{border-left-color:#ffb454}
+.notif-card.sev-success{border-left-color:#53d6a0}
+.notif-card.sev-info{border-left-color:#8a75ff}
+.notif-card.is-read{opacity:.66}
+.notif-card.highlight{outline:2px solid #8a75ff;outline-offset:2px}
+.notif-head{display:flex;gap:11px;align-items:flex-start;cursor:pointer}
+.notif-ico{width:32px;height:32px;border-radius:50%;flex:none;display:grid;place-items:center;font-weight:800;font-size:15px;background:#241f37;color:#a18eff;border:1px solid #3b315b}
+.sev-error .notif-ico{background:#3a1d28;color:#ff7b88;border-color:#6e2b3a}
+.sev-warning .notif-ico{background:#3a2a16;color:#ffb454;border-color:#7a5a21}
+.sev-success .notif-ico{background:#17301f;color:#53d6a0;border-color:#245c3d}
+.notif-main{flex:1;min-width:0}
+.notif-title-row{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.notif-title{font-weight:700;font-size:13px}
+.notif-code{font-family:ui-monospace,monospace;font-size:10px;font-weight:800;padding:3px 8px;border-radius:6px;background:#3a1d28;color:#ff7b88;border:1px solid #6e2b3a}
+.notif-code.plain{background:#241f37;color:#a18eff;border-color:#4c3a8a}
+.notif-repeat{font-size:10px;font-weight:800;padding:3px 8px;border-radius:6px;background:#171a24;color:#ffb454;border:1px solid #2b3044}
+.notif-time{margin-left:auto;color:#777e91;font-size:10px;white-space:nowrap}
+.notif-msg{margin:7px 0 0;color:#b9c0d4;font-size:11px;line-height:1.55;overflow-wrap:anywhere}
+.notif-meta{margin-top:7px;color:#6f7589;font-size:10px}
+.notif-unread{width:8px;height:8px;border-radius:50%;background:#ffb454;flex:none;margin-top:5px}
+.notif-row-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
+.notif-row-actions button{border:1px solid #38344c;background:#1c1a28;color:#a999ff;border-radius:6px;padding:6px 10px;font-size:10px;font-weight:700;cursor:pointer}
+.notif-row-actions button.ghost{background:none;border-color:transparent;color:#777e91}
+.notif-details{margin-top:12px;padding-top:11px;border-top:1px dashed #2b3044}
+.notif-details dl{display:grid;grid-template-columns:105px 1fr;gap:5px 11px;margin:0;font-size:11px}
+.notif-details dt{color:#777e91}
+.notif-details dd{margin:0;overflow-wrap:anywhere}
+.notif-empty{text-align:center;padding:30px 16px;color:#9aa1b5;border:1px dashed #2b3044;border-radius:11px;margin-bottom:14px}
+.notif-empty strong{color:#e8eaf2}
+.notif-empty p{font-size:11px;line-height:1.6;margin:8px 0 0}
+.notif-copy-report{margin-top:4px}
+.notif-report-hint{color:#6f7589;font-size:10px;line-height:1.55;margin:9px 0 0;text-align:center}
+.toast{pointer-events:none}
+.toast.show{pointer-events:auto}
+.toast.sev-error{background:#2b1620;border-color:#8a3247;color:#ffd7dc}
+.toast.sev-warning{background:#2e2110;border-color:#8a5f1d;color:#ffe3b3}
+.toast.sev-info{background:#1c1a33;border-color:#514675;color:#ddd6ff}
+.toast.sev-error #toastIcon{color:#ff7b88}
+.toast.sev-warning #toastIcon{color:#ffb454}
+.toast.sev-info #toastIcon{color:#a18eff}
+#toastText{min-width:0;overflow-wrap:anywhere}
+.toast-open{flex:none;background:#241f37;border:1px solid #514675;color:#cdbfff;border-radius:6px;padding:5px 8px;font-size:10px;font-weight:800;cursor:pointer}
+@media(max-width:720px){.notif-details dl{grid-template-columns:1fr}.notif-stat strong{font-size:20px}.notif-panel{padding:13px}}
