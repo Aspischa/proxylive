@@ -216,6 +216,15 @@ public class SingBoxVpnService extends VpnService {
         } catch (Throwable ignored) { }
     }
 
+    private void writeTunDiag(String detail) {
+        try {
+            File diag = new File(getFilesDir(), "tun-diag.txt");
+            try (FileOutputStream out = new FileOutputStream(diag, false)) {
+                out.write(detail.getBytes(StandardCharsets.UTF_8));
+            }
+        } catch (Throwable ignored) { }
+    }
+
     private void writeDumpFile(String detail) {
         try {
             File dump = new File(getFilesDir(), "watchdog-dump.txt");
@@ -516,8 +525,9 @@ public class SingBoxVpnService extends VpnService {
         }
         addPrefixes(builder, v4Addresses, true);
         addPrefixes(builder, v6Addresses, true);
+        List<String> dnsList = new ArrayList<>();
         StringIterator dnsServers = options.getDNSServerAddress();
-        while (dnsServers != null && dnsServers.hasNext()) builder.addDnsServer(dnsServers.next());
+        while (dnsServers != null && dnsServers.hasNext()) { String dns = dnsServers.next(); dnsList.add(dns); builder.addDnsServer(dns); }
         List<RoutePrefix> v4Routes = collectPrefixes(options.getInet4RouteRange());
         List<RoutePrefix> v6Routes = collectPrefixes(options.getInet6RouteRange());
         addPrefixes(builder, v4Routes, false);
@@ -533,6 +543,12 @@ public class SingBoxVpnService extends VpnService {
         publishPhase("SB-090", "Создание Android VPN-интерфейса");
         tun = builder.establish();
         if (tun == null) throw new IllegalStateException("Android не создал VPN-интерфейс.");
+        String tunDiag = "mtu=" + options.getMTU() + " autoRoute=" + options.getAutoRoute()
+                + " dns=" + dnsList + " routes4=" + v4Routes.size() + " routes6=" + v6Routes.size()
+                + " addr4=" + v4Addresses.size() + " addr6=" + v6Addresses.size()
+                + " packages=" + allowedPackages.size() + allowedPackages;
+        writeTunDiag(tunDiag);
+        appendTrail("SB-085 TUN " + tunDiag);
         // Android shows the VPN icon as soon as the TUN is established. Publish that state
         // immediately instead of waiting for all libbox startup callbacks to return.
         publishState("connected", "");

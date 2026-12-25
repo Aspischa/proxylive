@@ -44,6 +44,74 @@ function syncHomeRegion() {
   if (d) d.textContent = `${cur.country || 'Пользовательский сервер'} · #${String(idx).padStart(2, '0')}`;
 }
 
+/* build-89: пинг/задержка на главном экране. Приоритет — реальная задержка
+   через туннель (Clash API внутри sing-box), иначе TCP-пинг выбранного узла
+   каталога, иначе пинг своего сервера из списка. */
+let lastTunnelDelayMs = null;
+function selectedCatalogNode() {
+  try {
+    if (activeCatalogNodeId && Array.isArray(catalogNodes)) return catalogNodes.find(item => item.id === activeCatalogNodeId) || null;
+  } catch {}
+  return null;
+}
+function updateHomePing() {
+  const statEl = document.getElementById('latencyValue');
+  const pingEl = document.getElementById('homePingState');
+  const node = selectedCatalogNode();
+  let customPing = null;
+  try { const cur = typeof selected === 'function' ? selected() : null; if (cur && Number.isFinite(cur.ping)) customPing = cur.ping; } catch { customPing = null; }
+  let tunnelActive = false;
+  try { tunnelActive = routeVpnActive === true; } catch {}
+  let stat = '—';
+  let text = 'Пинг: —';
+  if (lastTunnelDelayMs != null && tunnelActive) { stat = String(lastTunnelDelayMs); text = `Пинг через туннель: ${lastTunnelDelayMs} мс`; }
+  else if (node && node.availability === 'reachable' && Number(node.latencyMs) > 0) { stat = String(node.latencyMs); text = `Пинг узла (TCP): ${node.latencyMs} мс`; }
+  else if (customPing != null) { stat = String(customPing); text = `Пинг сервера: ${customPing} мс`; }
+  else if (node) { text = 'Пинг узла не проверен — нажмите «Обновить пинг»'; }
+  if (pingEl) pingEl.textContent = text;
+  if (statEl) statEl.textContent = stat;
+}
+async function verifyTunnelDelay() {
+  if (!singBoxVpn || typeof singBoxVpn.proxyDelay !== 'function') return null;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const result = await singBoxVpn.proxyDelay();
+      if (result && result.ok && Number(result.delay) > 0) return Number(result.delay);
+    } catch {}
+    await new Promise(resolve => setTimeout(resolve, 1200));
+  }
+  return null;
+}
+document.getElementById('homePingRefresh')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  const oldText = button.textContent;
+  button.disabled = true;
+  button.textContent = 'Проверяем…';
+  try {
+    if (routeVpnActive && activeVpnEngine === 'singbox') {
+      const delay = await verifyTunnelDelay();
+      lastTunnelDelayMs = delay;
+      if (delay == null && typeof showToast === 'function') showToast('Туннель поднят, но проверка трафика не пройдена: узел не пропускает соединение');
+    } else if (singBoxVpn && typeof singBoxVpn.probeNodes === 'function' && window.Capacitor?.isNativePlatform?.()) {
+      const node = selectedCatalogNode();
+      if (node && node.host && node.port) {
+        const response = await singBoxVpn.probeNodes({ nodes: [{ id: node.id, host: node.host, port: Number(node.port), protocol: node.protocol }] });
+        const result = (response?.results || [])[0];
+        if (result) {
+          node.checkedAt = new Date().toISOString();
+          node.availability = result.status;
+          node.availabilityDetail = result.detail || '';
+          node.latencyMs = Number(result.latencyMs || 0);
+          if (result.status !== 'unreachable') { try { persistCatalog(); } catch {} }
+          try { renderCatalog(); } catch {}
+        }
+      } else if (typeof showToast === 'function') showToast('Сначала выберите узел каталога на главном экране');
+    }
+    updateHomePing();
+  } catch { updateHomePing(); }
+  finally { button.disabled = false; button.textContent = oldText; }
+});
+
 /* --- Обход белых списков: GitHub rule-sets (SagerNet) --- */
 const WHITELIST_RULESETS = [
   { tag: 'geoip-ru', url: 'https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-ru.srs' },
@@ -80,6 +148,7 @@ function setActiveCatalogNode(id) {
   activeCatalogNodeId = id || '';
   try { localStorage.setItem('live-tg-active-node', activeCatalogNodeId); } catch {}
   syncHomeRegion();
+  updateHomePing();
   try { renderCatalog(); } catch {}
   if (activeCatalogNodeId && typeof showToast === 'function') showToast('Этот узел теперь выбирается на главном экране');
 }
@@ -203,6 +272,7 @@ function renderServers() {
   }
   syncHomeRegion();
   $('#latencyValue').textContent = current && Number.isFinite(current.ping) ? current.ping : '—';
+  updateHomePing();
   if (!isConnected && !isConnecting) {
     $('#connectText').textContent = current && current.custom ? 'В Telegram' : 'Подключить';
     $('#statusSub').textContent = current && current.custom ? 'Передайте параметры этого прокси в Telegram одним нажатием.' : (current ? 'Выберите сервер и оставайтесь на связи.' : 'Выберите узел в каталоге на вкладке «Серверы».');
@@ -1072,6 +1142,8 @@ async function disconnectNativeVpn() {
     routeVpnActive = false;
     activeVpnEngine = 'wireguard';
     renderRouteProfileState();
+    lastTunnelDelayMs = null;
+    updateHomePing();
     $('#statusKicker').textContent = 'СОЕДИНЕНИЕ НЕ АКТИВНО';
     $('#statusTitle').textContent = 'Готовы подключиться?';
     $('#statusSub').textContent = 'Выберите сервер и оставайтесь на связи.';
@@ -1124,28 +1196,31 @@ let nodeLists = (() => {
   try {
     const v = JSON.parse(localStorage.getItem(NODE_LISTS_KEY) || '{}');
     const white = Array.isArray(v.white) ? v.white.filter(x => typeof x === 'string') : [];
-    const black = Array.isArray(v.black) ? v.black.filter(x => typeof x === 'string' && !white.includes(x)) : [];
+    const black = Array.isArray(v.black) ? v.black.filter(x => typeof x === 'string') : [];
     return { white, black };
   } catch { return { white: [], black: [] }; }
 })();
 let catalogListFilter = 'all';
 function persistNodeLists() { try { localStorage.setItem(NODE_LISTS_KEY, JSON.stringify(nodeLists)); } catch {} }
+function nodeListState(id) {
+  const w = nodeLists.white.includes(id);
+  const b = nodeLists.black.includes(id);
+  return w && b ? 'universal' : w ? 'white' : b ? 'black' : 'none';
+}
 function toggleNodeList(id, kind) {
   const arr = nodeLists[kind];
   const idx = arr.indexOf(id);
   if (idx >= 0) arr.splice(idx, 1);
-  else {
-    arr.push(id);
-    const other = kind === 'white' ? nodeLists.black : nodeLists.white;
-    const oi = other.indexOf(id);
-    if (oi >= 0) other.splice(oi, 1);
-  }
+  else arr.push(id);
   persistNodeLists();
-  if (kind === 'black' && idx < 0 && id === activeCatalogNodeId) setActiveCatalogNode('');
+  const state = nodeListState(id);
+  if ((state === 'black' || state === 'universal') && id === activeCatalogNodeId) setActiveCatalogNode('');
   renderCatalog();
-  showToast(kind === 'white'
-    ? (idx >= 0 ? 'Узел убран из белого списка' : 'Узел добавлен в белый список')
-    : (idx >= 0 ? 'Узел убран из чёрного списка' : 'Узел добавлен в чёрный список и скрыт'));
+  showToast(state === 'universal'
+    ? 'Узел универсальный: теперь и в белом, и в чёрном списках'
+    : state === 'white' ? 'Узел в белом списке'
+    : state === 'black' ? 'Узел в чёрном списке и скрыт'
+    : 'Узел убран из списков');
 }
 const COUNTRY_ALIASES = {
   FI: ['finland', 'suomi', 'финляндия', 'финляндии'], SE: ['sweden', 'швеция', 'швеции'],
@@ -1369,20 +1444,25 @@ function buildSingBoxConfig(candidateOutbounds, includedPackages = []) {
         { type: 'tls', tag: 'bootstrap-dns', server: '1.1.1.1', detour: 'direct' }
       ],
       rules: bootstrapDomains.length ? [{ domain: bootstrapDomains, action: 'route', server: 'bootstrap-dns' }] : [],
-      final: 'remote-dns'
+      final: 'remote-dns',
+      strategy: 'ipv4_only'
     },
-    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: false, stack: 'system', include_package: packages }],
+    inbounds: [{ type: 'tun', tag: 'tun-in', interface_name: 'tun0', address: ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'], mtu: 1500, auto_route: true, strict_route: true, stack: 'gvisor', include_package: packages }],
     outbounds: candidates.length > 1
       ? [...candidates, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }, proxyGroup]
       : [proxyGroup, { type: 'direct', tag: 'direct', domain_resolver: 'bootstrap-dns' }],
-    route: whitelistBypassOn
-      ? {
-          auto_detect_interface: true,
-          rules: [{ rule_set: WHITELIST_RULESETS.map(r => r.tag), action: 'route', outbound: 'direct' }],
-          rule_set: WHITELIST_RULESETS.map(r => ({ type: 'local', tag: r.tag, format: 'binary', path: `rule-sets/${r.tag}.srs` })),
-          final: 'proxy'
-        }
-      : { auto_detect_interface: true, final: 'proxy' }
+    route: {
+      auto_detect_interface: true,
+      override_android_vpn: true,
+      rules: [
+        { inbound: 'tun-in', action: 'sniff', sniffer: ['http', 'tls', 'quic', 'dns'] },
+        { protocol: 'dns', action: 'hijack-dns' },
+        ...(whitelistBypassOn ? [{ rule_set: WHITELIST_RULESETS.map(r => r.tag), action: 'route', outbound: 'direct' }] : [])
+      ],
+      ...(whitelistBypassOn ? { rule_set: WHITELIST_RULESETS.map(r => ({ type: 'local', tag: r.tag, format: 'binary', path: `rule-sets/${r.tag}.srs` })) } : {}),
+      final: 'proxy'
+    },
+    experimental: { clash_api: { external_controller: '127.0.0.1:19090', secret: 'proxylive-local' } }
   };
 }
 function collectSingBoxFailoverOutbounds(selectedNode) {
@@ -1512,9 +1592,9 @@ function renderCatalog() {
   const matchesList = node => {
     const w = whiteSet.has(node.id);
     const b = blackSet.has(node.id);
-    if (catalogListFilter === 'white') return w;
-    if (catalogListFilter === 'black') return b;
-    if (catalogListFilter === 'both') return w || b;
+    if (catalogListFilter === 'white') return w && !b;
+    if (catalogListFilter === 'black') return b && !w;
+    if (catalogListFilter === 'universal') return w && b;
     return !b;
   };
   const shown = sorted.filter(node => matchesSearch(node) && matchesList(node)).slice(0, 500);
@@ -1522,10 +1602,11 @@ function renderCatalog() {
     const isWhite = whiteSet.has(node.id);
     const isBlack = blackSet.has(node.id);
     const isMain = node.id === activeCatalogNodeId;
-    const badges = `${isMain ? '<span class="node-badge badge-main">ГЛАВНАЯ</span>' : ''}${isWhite ? '<span class="node-badge badge-white">БЕЛЫЙ</span>' : ''}${isBlack ? '<span class="node-badge badge-black">ЧЁРНЫЙ</span>' : ''}`;
+    const isUniversal = isWhite && isBlack;
+    const badges = `${isMain ? '<span class="node-badge badge-main">ГЛАВНАЯ</span>' : ''}${isUniversal ? '<span class="node-badge badge-universal">УНИВЕРСАЛЬНЫЙ</span>' : isWhite ? '<span class="node-badge badge-white">БЕЛЫЙ</span>' : isBlack ? '<span class="node-badge badge-black">ЧЁРНЫЙ</span>' : ''}`;
     return `
-    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}${badges}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<span class="node-list-actions"><button class="copy-button node-main-btn${isMain ? ' active' : ''}" data-main-node="${escapeAttr(node.id)}" title="Выбирать этот узел большой кнопкой на главном экране">${isMain ? 'На главной ✓' : 'На главный экран'}</button><button class="copy-button node-white-btn${isWhite ? ' active' : ''}" data-list-white="${escapeAttr(node.id)}" title="Белый список: доверенные узлы">${isWhite ? 'В белом списке ✓' : 'В белый список'}</button><button class="copy-button node-black-btn${isBlack ? ' active' : ''}" data-list-black="${escapeAttr(node.id)}" title="Чёрный список: скрывать везде">${isBlack ? 'В чёрном списке ✓' : 'В чёрный список'}</button></span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`;
-  }).join('') : `<div class="apps-empty">${catalogNodes.length ? (catalogListFilter === 'white' ? 'Белый список пуст. Во вкладке «Каталог» нажмите «В белый список» у нужного узла.' : catalogListFilter === 'black' ? 'Чёрный список пуст. Во вкладке «Каталог» нажмите «В чёрный список» у узла, который нужно скрыть.' : catalogListFilter === 'both' ? 'Нет узлов ни в белом, ни в чёрном списке. Добавляйте узлы кнопками во вкладке «Каталог».' : 'По текущим фильтрам ничего не найдено. Попробуйте другой запрос.') : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из GitHub.'}</div>`;
+    <article class="catalog-node"><span class="node-flag" title="${escapeAttr(node.country || 'Страна не определена')}">${countryFlag(node.country)}</span><div class="node-protocol ${escapeAttr(node.protocol)}">${escapeHtml(node.protocol.toUpperCase())}</div><div class="node-copy"><strong>${escapeHtml(node.name)}${badges}</strong><small>${escapeHtml(node.country ? `${node.country} · ` : '')}${escapeHtml(node.host)}${node.port ? `:${escapeHtml(node.port)}` : ''}</small></div><span class="node-status ${escapeAttr(node.availability || 'untested')}">${node.availability === 'reachable' ? 'TCP ОТВЕЧАЕТ · ' + (node.latencyMs || 0) + 'мс' : node.availability === 'udp-unknown' ? 'UDP НЕ ПРОВЕРЕН' : node.availability === 'unreachable' ? 'НЕТ ОТВЕТА' : 'НЕ ПРОВЕРЕН'}</span>${node.outbound ? `<button class="copy-button connect-node-button" data-connect-node="${escapeAttr(node.id)}">Подключить через sing-box</button>` : ''}<span class="node-list-actions"><button class="copy-button node-main-btn${isMain ? ' active' : ''}" data-main-node="${escapeAttr(node.id)}" title="Выбирать этот узел большой кнопкой на главном экране">${isMain ? 'На главной ✓' : 'На главный экран'}</button><button class="copy-button node-white-btn${isWhite ? ' active' : ''}" data-list-white="${escapeAttr(node.id)}" title="Белый список: доверенные узлы. Если узел также в чёрном списке — он универсальный">${isWhite ? 'В белом списке ✓' : 'В белый список'}</button><button class="copy-button node-black-btn${isBlack ? ' active' : ''}" data-list-black="${escapeAttr(node.id)}" title="Чёрный список: скрывать везде. Если узел также в белом списке — он универсальный">${isBlack ? 'В чёрном списке ✓' : 'В чёрный список'}</button></span><button class="copy-button" data-copy-node="${escapeAttr(node.id)}">${node.uri ? 'Копировать ссылку' : 'Копировать профиль'}</button></article>`;
+  }).join('') : `<div class="apps-empty">${catalogNodes.length ? (catalogListFilter === 'white' ? 'Белый список пуст. Во вкладке «Каталог» нажмите «В белый список» у нужного узла.' : catalogListFilter === 'black' ? 'Чёрный список пуст. Во вкладке «Каталог» нажмите «В чёрный список» у узла, который нужно скрыть.' : catalogListFilter === 'universal' ? 'Нет универсальных узлов. Чтобы узел стал универсальным, добавьте его и в белый, и в чёрный список кнопками у узла во вкладке «Каталог».' : 'По текущим фильтрам ничего не найдено. Попробуйте другой запрос.') : 'Нажмите «Скачать / обновить источники», чтобы загрузить узлы из GitHub.'}</div>`;
   document.querySelectorAll('[data-copy-node]').forEach(button => button.addEventListener('click', () => {
     const node = catalogNodes.find(item => item.id === button.dataset.copyNode);
     if (node) copyText(node.uri || JSON.stringify(node.outbound, null, 2));
@@ -1534,8 +1615,10 @@ function renderCatalog() {
   document.querySelectorAll('[data-main-node]').forEach(button => button.addEventListener('click', () => setActiveCatalogNode(button.dataset.mainNode === activeCatalogNodeId ? '' : button.dataset.mainNode)));
   document.querySelectorAll('[data-list-white]').forEach(button => button.addEventListener('click', () => toggleNodeList(button.dataset.listWhite, 'white')));
   document.querySelectorAll('[data-list-black]').forEach(button => button.addEventListener('click', () => toggleNodeList(button.dataset.listBlack, 'black')));
-  const nfW = document.getElementById('nfWhiteCount'); if (nfW) nfW.textContent = nodeLists.white.length;
-  const nfB = document.getElementById('nfBlackCount'); if (nfB) nfB.textContent = nodeLists.black.length;
+  const nfW = document.getElementById('nfWhiteCount'); if (nfW) nfW.textContent = nodeLists.white.filter(id => !blackSet.has(id)).length;
+  const nfB = document.getElementById('nfBlackCount'); if (nfB) nfB.textContent = nodeLists.black.filter(id => !whiteSet.has(id)).length;
+  const nfU = document.getElementById('nfUniversalCount'); if (nfU) nfU.textContent = nodeLists.white.filter(id => blackSet.has(id)).length;
+  updateHomePing();
 }
 async function copyText(value) {
   try { await navigator.clipboard.writeText(value); showToast('Ссылка скопирована'); }
@@ -1625,14 +1708,22 @@ async function connectCatalogNode(nodeId) {
     if (engineStatus.state === 'error' || engineStatus.state === 'disconnected') {
       throw new Error(engineStatus.error || 'VPN-служба завершилась сразу после запуска. Узел или его профиль может быть несовместим.');
     }
+    // Туннель поднят — теперь проверяем, что узел реально пропускает трафик
+    // (generate_204 через прокси по Clash API). Мёртвый бесплатный узел часто
+    // отвечает на TCP, но не работает на уровне VLESS: без этой проверки
+    // приложения бесконечно «подключаются», а sing-box рапортует SUCCESS.
+    const tunnelDelay = await verifyTunnelDelay();
+    lastTunnelDelayMs = tunnelDelay;
     activeVpnEngine = 'singbox';
     routeVpnActive = true;
     renderRouteProfileState();
+    updateHomePing();
     $('#statusKicker').textContent = failoverOutbounds.length > 1 ? 'SING-BOX VPN · АВТОПЕРЕКЛЮЧЕНИЕ' : 'SING-BOX VPN · ОДИН УЗЕЛ';
     $('#statusTitle').textContent = failoverOutbounds.length > 1 ? 'Автопереключение включено' : `VPN · ${node.name}`;
-    $('#statusSub').textContent = failoverOutbounds.length > 1
+    $('#statusSub').textContent = (failoverOutbounds.length > 1
       ? `sing-box проверяет резервные узлы и переключается при сбое; приложений через VPN: ${includedApplications.length}.`
-      : `В каталоге нет резервного узла; приложений через VPN: ${includedApplications.length}.`;
+      : `В каталоге нет резервного узла; приложений через VPN: ${includedApplications.length}.`)
+      + (tunnelDelay ? ` Задержка через туннель: ${tunnelDelay} мс.` : ' Проверка трафика через туннель не пройдена — узел может быть мёртв.');
     $('#statusOrb').classList.add('connected');
     $('#connectText').textContent = 'Отключить';
     $('#connectButton').classList.add('is-connected');
@@ -1640,8 +1731,16 @@ async function connectCatalogNode(nodeId) {
       severity: 'success', title: 'Подключено через sing-box',
       message: `sing-box запущен · приложений через VPN: ${includedApplications.length}`,
       source: 'sing-box',
-      details: { Узел: node.name, Протокол: node.protocol, 'Резервных узлов': Math.max(0, failoverOutbounds.length - 1) }
+      details: { Узел: node.name, Протокол: node.protocol, 'Резервных узлов': Math.max(0, failoverOutbounds.length - 1), 'Задержка через туннель': tunnelDelay ? `${tunnelDelay} мс` : 'не пройдена', ...(engineStatus.tunDiag ? { TUN: String(engineStatus.tunDiag).slice(0, 600) } : {}) }
     });
+    if (!tunnelDelay) {
+      notifyUser({
+        severity: 'error', title: 'Туннель поднят, но трафик не идёт',
+        message: 'sing-box запущен и VPN-интерфейс создан, но проверка через прокси (generate_204) не пройдена. Чаще всего такой бесплатный узел мёртв на уровне протокола: TCP-порт отвечает, а VLESS-соединение не устанавливается. Либо у узла не работает DNS. Попробуйте подключить другой узел кнопкой «Подключить через sing-box» у другого узла в каталоге.',
+        source: 'sing-box',
+        details: { Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`, 'Приложений через VPN': includedApplications.length, ...(engineStatus.tunDiag ? { TUN: String(engineStatus.tunDiag).slice(0, 600) } : {}) }
+      });
+    }
   } catch (error) {
     console.error('sing-box catalog connect failed', error);
     if (startRequested) { try { await singBoxVpn.disconnect(); } catch {} }

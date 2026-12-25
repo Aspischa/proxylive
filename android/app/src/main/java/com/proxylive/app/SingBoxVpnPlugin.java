@@ -21,6 +21,7 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -31,6 +32,7 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -395,7 +397,58 @@ public class SingBoxVpnPlugin extends Plugin {
         result.put("state", state);
         result.put("error", error);
         result.put("updatedAt", updatedAt);
+        if ("connected".equals(state)) {
+            String tunDiag = readTail(new File(getContext().getFilesDir(), "tun-diag.txt"), 800).trim();
+            if (!tunDiag.isEmpty()) result.put("tunDiag", tunDiag);
+        }
         call.resolve(result);
+    }
+
+    @PluginMethod
+    public void proxyDelay(PluginCall call) {
+        // Real end-to-end check through the running sing-box core via its
+        // loopback Clash API: tests generate_204 through the selected
+        // outbound group, so a dead free node (TCP answers, VLESS does not)
+        // is reported instead of a hollow "connected".
+        networkExecutor.execute(() -> {
+            HttpURLConnection connection = null;
+            JSObject result = new JSObject();
+            try {
+                String testUrl = URLEncoder.encode("https://www.gstatic.com/generate_204", StandardCharsets.UTF_8.name());
+                URL url = new URL("http://127.0.0.1:19090/proxies/proxy/delay?timeout=9000&url=" + testUrl);
+                connection = (HttpURLConnection) url.openConnection();
+                connection.setConnectTimeout(3000);
+                connection.setReadTimeout(12000);
+                connection.setRequestProperty("Authorization", "Bearer proxylive-local");
+                int status = connection.getResponseCode();
+                InputStream stream = status >= 200 && status < 400 ? connection.getInputStream() : connection.getErrorStream();
+                StringBuilder body = new StringBuilder();
+                if (stream != null) {
+                    try (InputStream in = stream) {
+                        byte[] buffer = new byte[1024];
+                        int count;
+                        while ((count = in.read(buffer)) != -1 && body.length() < 4096) body.append(new String(buffer, 0, count, StandardCharsets.UTF_8));
+                    }
+                }
+                result.put("httpStatus", status);
+                result.put("body", body.toString());
+                if (status == 200) {
+                    JSONObject parsed = new JSONObject(body.toString());
+                    int delay = parsed.optInt("delay", 0);
+                    result.put("ok", delay > 0);
+                    result.put("delay", delay);
+                } else {
+                    result.put("ok", false);
+                    result.put("error", "Clash API ответил HTTP " + status + ": " + body);
+                }
+            } catch (Exception e) {
+                result.put("ok", false);
+                result.put("error", e.getMessage() == null ? e.toString() : e.getMessage());
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+            call.resolve(result);
+        });
     }
 
     private String readTail(File file, int maxChars) {
