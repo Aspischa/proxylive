@@ -77,12 +77,14 @@ public class SingBoxVpnService extends VpnService {
     private List<String> allowedPackages = Collections.emptyList();
     private volatile boolean stopping;
     private volatile String startupPhaseCode = "SB-000";
-    private volatile long phaseSinceMs = 0L;
+    private volatile long phaseStartMs = 0L;
+    private volatile long lastWatchdogDumpMs = 0L;
     private volatile Thread startupThread;
 
     private void publishPhase(String code, String label) {
         startupPhaseCode = code;
-        phaseSinceMs = System.currentTimeMillis();
+        phaseStartMs = System.currentTimeMillis();
+        lastWatchdogDumpMs = 0L;
         Log.i(TAG, "startup phase " + code + ": " + label);
         publishState("connecting", code + " · " + label);
     }
@@ -95,11 +97,16 @@ public class SingBoxVpnService extends VpnService {
      */
     private void startPhaseWatchdog(final Thread thread) {
         Thread watchdog = new Thread(() -> {
-            while (thread.isAlive()) {
+            while (true) {
+                // Sleep first: the startup thread may not have been started yet
+                // when this watchdog is created (isAlive() race).
                 try { Thread.sleep(2000); } catch (InterruptedException e) { return; }
+                if (!thread.isAlive()) return;
                 if (!"connecting".equals(state)) return;
-                long stuckMs = System.currentTimeMillis() - phaseSinceMs;
-                if (stuckMs < 8000 || phaseSinceMs == 0L) continue;
+                long now = System.currentTimeMillis();
+                long reference = Math.max(phaseStartMs, lastWatchdogDumpMs);
+                if (reference == 0L || now - reference < 8000) continue;
+                long stuckMs = now - phaseStartMs;
                 StringBuilder dump = new StringBuilder();
                 for (StackTraceElement frame : thread.getStackTrace()) {
                     if (dump.length() > 0) dump.append("\n");
@@ -109,7 +116,7 @@ public class SingBoxVpnService extends VpnService {
                 String detail = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000) + "с на фазе, поток " + thread.getName() + ":\n" + dump;
                 Log.e(TAG, "startup stuck: " + detail);
                 publishState("connecting", detail.length() > 1800 ? detail.substring(0, 1800) : detail);
-                phaseSinceMs = System.currentTimeMillis();
+                lastWatchdogDumpMs = System.currentTimeMillis();
             }
         }, "singbox-watchdog");
         watchdog.setDaemon(true);

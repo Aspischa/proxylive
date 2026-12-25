@@ -69,27 +69,38 @@ jobs:
             exit 1
           fi
           test -f signing/proxylive-release.p12
-          echo "RELEASE_STORE_FILE=$GITHUB_WORKSPACE/signing/proxylive-release.p12" >> "$GITHUB_ENV"
+          # NOTE: RELEASE_STORE_FILE is deliberately NOT exported, so Gradle
+          # builds an UNSIGNED release APK and the single apksigner sign step
+          # below produces the only signature set (V1+V2+V3). Double-signing
+          # (Gradle sign + CLI re-sign) made some on-device checkers reject
+          # the APK signature ("verification failed") even though apksigner
+          # itself verified it.
           echo "RELEASE_STORE_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_PASSWORD=$RELEASE_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
           echo "RELEASE_KEY_ALIAS=proxylive-release" >> "$GITHUB_ENV"
-      - name: Build signed release APK
+      - name: Build unsigned release APK (signed in next step)
         working-directory: android
         run: |
           set -o pipefail
           ./gradlew assembleRelease --stacktrace --console=plain 2>&1 | tee ../android-build.log
-      - name: Add V1 signing (apksigner, same release key)
-        # AGP skips JAR (v1) signing for minSdk >= 24 even with
-        # enableV1Signing=true (verified in CI: v1=false while v2/v3=true).
-        # Re-sign explicitly with all three schemes using the same key.
+      - name: Zipalign and sign APK once (V1+V2+V3)
+        # Single signing pass with apksigner: zipalign first, then one
+        # apksigner sign (V1+V2+V3, minSdk 23 so the JAR signature is emitted
+        # for a manifest-minSdk-24 APK). This replaces the previous
+        # double-signing (Gradle v2/v3 + CLI re-sign), which some on-device
+        # signature checkers rejected.
         run: |
+          UNSIGNED=android/app/build/outputs/apk/release/app-release-unsigned.apk
           APK=android/app/build/outputs/apk/release/app-release.apk
+          test -f "$UNSIGNED"
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
-          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
-            echo "::error title=apksigner not found::No executable apksigner under $SDK_ROOT/build-tools"
+          ZIPALIGN="$(find "$SDK_ROOT/build-tools" -name zipalign -type f 2>/dev/null | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ] || [ -z "$ZIPALIGN" ] || [ ! -x "$ZIPALIGN" ]; then
+            echo "::error title=Signing tools not found::apksigner=$APKSIGNER zipalign=$ZIPALIGN SDK=$SDK_ROOT"
             exit 1
           fi
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$APK"
           "$APKSIGNER" sign \
             --ks signing/proxylive-release.p12 \
             --ks-pass env:RELEASE_STORE_PASSWORD \
@@ -101,7 +112,7 @@ jobs:
             --min-sdk-version 23 \
             --out "$APK.signed" "$APK"
           mv "$APK.signed" "$APK"
-          echo "Re-signed $APK with V1+V2+V3"
+          echo "Signed $APK once with V1+V2+V3 (zipalign + apksigner)"
       - name: Verify APK signatures (V1+V2+V3)
         run: |
           APK=android/app/build/outputs/apk/release/app-release.apk
