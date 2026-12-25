@@ -36,6 +36,11 @@ public class ProxyLiveApplication extends Application {
         try {
             Libbox.touch();
             appendWarmupLog("touch-ok");
+            // Also construct a throwaway SetupOptions here: the first __New
+            // native call must happen exactly once, serialized on this main
+            // thread, never racing a worker thread during connect (SB-021).
+            Object probe = new io.nekohasekai.libbox.SetupOptions();
+            appendWarmupLog("setupoptions-ok ref=" + System.identityHashCode(probe));
             Log.i(TAG, "libbox warm-up complete (main thread)");
         } catch (Throwable error) {
             appendWarmupLog("touch-failed: " + error);

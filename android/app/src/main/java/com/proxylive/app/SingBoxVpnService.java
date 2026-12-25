@@ -88,8 +88,8 @@ public class SingBoxVpnService extends VpnService {
         startupPhaseCode = code;
         phaseStartMs = System.currentTimeMillis();
         lastWatchdogDumpMs = 0L;
-        Log.i(TAG, "startup phase " + code + ": " + label);
         appendTrail(code + " " + label);
+        Log.i(TAG, "startup phase " + code + ": " + label);
         publishState("connecting", code + " · " + label);
     }
 
@@ -119,7 +119,6 @@ public class SingBoxVpnService extends VpnService {
                     // on a child thread, and the dump also goes to a plain file.
                     String heartbeat = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000)
                             + "с на фазе, поток " + thread.getName() + " (снимаю стек…)";
-                    Log.e(TAG, "startup stuck: " + heartbeat);
                     publishQuietlyWithTimeout("connecting", heartbeat);
                     String captured = captureStackWithTimeout(thread);
                     String detail = startupPhaseCode + " · ЗАВИСЛО " + (stuckMs / 1000)
@@ -139,7 +138,6 @@ public class SingBoxVpnService extends VpnService {
                     publishQuietlyWithTimeout("connecting", truncateDetail(detail));
                     lastWatchdogDumpMs = System.currentTimeMillis();
                 } catch (Throwable loopError) {
-                    Log.e(TAG, "watchdog iteration failed", loopError);
                     if (System.currentTimeMillis() - phaseStartMs >= 30000
                             && "connecting".equals(state)) {
                         Runtime.getRuntime().halt(70);
@@ -181,6 +179,12 @@ public class SingBoxVpnService extends VpnService {
             } catch (Throwable captureError) {
                 captured.set("(стек не снялся: " + captureError + ")");
             }
+            try {
+                File nativeDump = new File(getFilesDir(), "native-dump.txt");
+                try (FileOutputStream out = new FileOutputStream(nativeDump, false)) {
+                    android.os.Debug.dumpNativeStackTrace(out.getFD());
+                }
+            } catch (Throwable ignored) { }
         }, "singbox-stackcap");
         capturer.setDaemon(true);
         capturer.start();

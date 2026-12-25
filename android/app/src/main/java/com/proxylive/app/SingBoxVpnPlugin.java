@@ -386,6 +386,10 @@ public class SingBoxVpnPlugin extends Plugin {
             if (!trail.isEmpty()) enriched.append("\nФазы старта:\n").append(trail);
             String dump = readTail(new File(getContext().getFilesDir(), "watchdog-dump.txt"), 1800).trim();
             if (!dump.isEmpty()) enriched.append("\nДамп watchdog:\n").append(dump);
+            String warmup = readTail(new File(getContext().getFilesDir(), "warmup.log"), 600).trim();
+            if (!warmup.isEmpty()) enriched.append("\nПрогрев libbox:\n").append(warmup);
+            String nativeDump = readTail(new File(getContext().getFilesDir(), "native-dump.txt"), 1500).trim();
+            if (!nativeDump.isEmpty()) enriched.append("\nНативный стек:\n").append(nativeDump);
             error = enriched.toString();
         }
         result.put("state", state);
