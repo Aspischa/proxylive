@@ -97,7 +97,6 @@ jobs:
           echo "Signing with apksig jar: $APKSIG_JAR"
           cat > /tmp/SignApk.java <<'JAVA'
           import com.android.apksig.ApkSigner;
-          import com.android.apksig.SignatureAlgorithm;
           import java.io.File;
           import java.io.FileInputStream;
           import java.security.KeyStore;
@@ -116,9 +115,37 @@ jobs:
                   X509Certificate cert = (X509Certificate) keyStore.getCertificate(args[1]);
                   ApkSigner.SignerConfig.Builder builder = new ApkSigner.SignerConfig.Builder(
                           "signer", key, Collections.singletonList(cert));
+                  Object sha256SigAlg = null;
+                  for (String cn : new String[]{
+                          "com.android.apksig.SignatureAlgorithm",
+                          "com.android.apksig.internal.sign.SignatureAlgorithm",
+                          "com.android.apksig.crypto.SignatureAlgorithm"}) {
+                      try {
+                          Class<?> c = Class.forName(cn);
+                          Object[] consts = c.getEnumConstants();
+                          if (consts == null) continue;
+                          for (Object o : consts) {
+                              if (o instanceof Enum && ((Enum<?>) o).name().equals("RSA_SHA256")) { sha256SigAlg = o; break; }
+                          }
+                          if (sha256SigAlg == null) {
+                              for (Object o : consts) {
+                                  if (o instanceof Enum) {
+                                      String n = ((Enum<?>) o).name();
+                                      if (n.contains("RSA") && n.contains("SHA256") && !n.contains("PSS")) { sha256SigAlg = o; break; }
+                                  }
+                              }
+                          }
+                      } catch (Throwable ignored) { }
+                      if (sha256SigAlg != null) break;
+                  }
+                  if (sha256SigAlg == null) {
+                      System.out.println("::warning title=apksig algorithms fallback::RSA_SHA256 constant not found, using apksig defaults");
+                  }
                   try {
-                      builder.getClass().getMethod("setSignatureAlgorithms", java.util.List.class)
-                          .invoke(builder, Collections.singletonList(SignatureAlgorithm.RSA_SHA256));
+                      if (sha256SigAlg != null) {
+                          builder.getClass().getMethod("setSignatureAlgorithms", java.util.List.class)
+                              .invoke(builder, Collections.singletonList(sha256SigAlg));
+                      }
                   } catch (ReflectiveOperationException e) {
                       System.out.println("::warning title=apksig algorithms fallback::setSignatureAlgorithms unavailable: " + e.getCause());
                   }
