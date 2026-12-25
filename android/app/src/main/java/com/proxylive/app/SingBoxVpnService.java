@@ -433,7 +433,14 @@ public class SingBoxVpnService extends VpnService {
 
     private String pageSizeBytes() {
         try {
-            return String.valueOf(android.system.Os.sysconf(android.system.OsConstants.SC_PAGE_SIZE));
+            Class<?> constants = Class.forName("android.system.OsConstants");
+            int name = -1;
+            for (String field : new String[]{"SC_PAGESIZE", "SC_PAGE_SIZE"}) {
+                try { name = constants.getField(field).getInt(null); break; } catch (Throwable ignored) { }
+            }
+            if (name < 0) return "?";
+            Object result = android.system.Os.class.getMethod("sysconf", int.class).invoke(null, name);
+            return String.valueOf(result);
         } catch (Throwable ignored) {
             return "?";
         }
