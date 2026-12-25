@@ -307,3 +307,7 @@ button.top-avatar{border:0;cursor:pointer;font:inherit;color:inherit}
 .connect-steps li{display:block}
 .connect-steps .step-head{display:flex;align-items:center;gap:10px}
 .connect-steps .step-phase{display:block;margin:2px 0 0 34px;font-size:10px;color:#7c7396;min-height:12px}
+
+
+/* build-97: подписи фаз ярче и заметнее */
+.connect-steps .step-phase{font-size:11px;color:#a89cc8;font-weight:600}

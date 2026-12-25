@@ -48,6 +48,8 @@ function syncHomeRegion() {
    через туннель (Clash API внутри sing-box), иначе TCP-пинг выбранного узла
    каталога, иначе пинг своего сервера из списка. */
 let lastTunnelDelayMs = null;
+let lastTunnelPingAt = 0;
+let tunnelPingTimer = null;
 function selectedCatalogNode() {
   try {
     if (activeCatalogNodeId && Array.isArray(catalogNodes)) return catalogNodes.find(item => item.id === activeCatalogNodeId) || null;
@@ -64,7 +66,7 @@ function updateHomePing() {
   try { tunnelActive = routeVpnActive === true; } catch {}
   let stat = '—';
   let text = 'Пинг: —';
-  if (lastTunnelDelayMs != null && tunnelActive) { stat = String(lastTunnelDelayMs); text = `Пинг через туннель: ${lastTunnelDelayMs} мс`; }
+  if (lastTunnelDelayMs != null && tunnelActive) { stat = String(lastTunnelDelayMs); text = `Пинг через туннель: ${lastTunnelDelayMs} мс${lastTunnelPingAt ? ' · ' + new Date(lastTunnelPingAt).toLocaleTimeString('ru-RU', { hour12: false }) : ''}`; }
   else if (node && node.availability === 'reachable' && Number(node.latencyMs) > 0) { stat = String(node.latencyMs); text = `Пинг узла (TCP): ${node.latencyMs} мс`; }
   else if (customPing != null) { stat = String(customPing); text = `Пинг сервера: ${customPing} мс`; }
   else if (node) { text = 'Пинг узла не проверен — нажмите «Обновить пинг»'; }
@@ -95,6 +97,21 @@ async function verifyTunnelDelay(candidateTags = []) {
   }
   return { delay: null, attempts, clashReachable: attempts.some(a => a.httpStatus === 200) };
 }
+function startTunnelPingLoop() {
+  stopTunnelPingLoop();
+  tunnelPingTimer = setInterval(async () => {
+    if (!routeVpnActive || activeVpnEngine !== 'singbox') return;
+    const result = await probeProxyDelay('proxy', 4000);
+    if (result.ok && Number(result.delay) > 0) {
+      lastTunnelDelayMs = Number(result.delay);
+      lastTunnelPingAt = Date.now();
+      updateHomePing();
+    }
+  }, 5000);
+}
+function stopTunnelPingLoop() {
+  if (tunnelPingTimer) { clearInterval(tunnelPingTimer); tunnelPingTimer = null; }
+}
 async function watchForLateConnect() {
   // После SB-021/ERR-STALE служба продолжает автоматические перезапуски
   // в фоне (persisted config + sticky restart до 5 попыток). Если она всё
@@ -112,6 +129,8 @@ async function watchForLateConnect() {
         $('#connectText').textContent = 'Отключить';
         $('#connectButton').classList.add('is-connected');
         addConnectLog('VPN подключился после повторных попыток инициализации', 'ok', 'SB-040');
+        lastTunnelPingAt = Date.now();
+        startTunnelPingLoop();
         updateHomePing();
         showToast('VPN подключён после повторных попыток (подробности во вкладке «Лог»)');
         return;
@@ -215,6 +234,7 @@ function connectStepIndexForCode(code) {
 }
 function showConnectStages() {
   connectUiActive = true;
+  stopTunnelPingLoop();
   const hero = document.querySelector('.home-hero');
   if (hero) hero.classList.add('is-connecting');
   const orb = document.getElementById('statusOrb');
@@ -251,10 +271,12 @@ function setConnectStage(code, phaseLabel) {
   renderConnectStage(index);
   if (code !== lastLoggedPhaseCode) {
     lastLoggedPhaseCode = code;
-    addConnectLog(phaseLabel || CONNECT_STEPS[index].label, 'phase', code);
+    addConnectLog(String(phaseLabel || CONNECT_STEPS[index].label).replace(/^SB-\d+[a-z]?\s*·\s*/, ''), 'phase', code);
   }
   const caption = document.querySelector(`#connectSteps li[data-step="${index}"] .step-phase`);
   if (caption && phaseLabel) caption.textContent = phaseLabel;
+  const sub = document.getElementById('statusSub');
+  if (sub && connectUiActive && phaseLabel) sub.textContent = phaseLabel;
 }
 function finishConnectStages(ok) {
   const hero = document.querySelector('.home-hero');
@@ -1490,6 +1512,8 @@ async function disconnectNativeVpn() {
     activeVpnEngine = 'wireguard';
     renderRouteProfileState();
     lastTunnelDelayMs = null;
+    lastTunnelPingAt = 0;
+    stopTunnelPingLoop();
     updateHomePing();
     $('#statusKicker').textContent = 'СОЕДИНЕНИЕ НЕ АКТИВНО';
     $('#statusTitle').textContent = 'Готовы подключиться?';
@@ -2094,6 +2118,7 @@ async function connectCatalogNode(nodeId) {
     const tunnelCheck = await verifyTunnelDelay(failoverOutbounds.map(outbound => outbound.tag));
     const tunnelDelay = tunnelCheck.delay;
     lastTunnelDelayMs = tunnelDelay;
+    if (tunnelDelay) lastTunnelPingAt = Date.now();
     finishConnectStages(true);
     tunnelCheck.attempts.filter(attempt => !attempt.ok).forEach(attempt => addConnectLog(`Проверка ${attempt.tag}: ${attempt.httpStatus ? 'HTTP ' + attempt.httpStatus : 'нет ответа'} ${String(attempt.error || attempt.body || '').slice(0, 160)}`, 'warn', tunnelCheck.clashReachable ? 'ERR-TUN-TRAFFIC' : 'ERR-CLASH-API'));
     if (tunnelCheck.aliveTag) addConnectLog(`Живой узел найден: ${tunnelCheck.aliveTag} (${tunnelDelay} мс)`, 'ok');
@@ -2102,6 +2127,7 @@ async function connectCatalogNode(nodeId) {
     routeVpnActive = true;
     renderRouteProfileState();
     updateHomePing();
+    if (tunnelDelay) startTunnelPingLoop();
     $('#statusKicker').textContent = failoverOutbounds.length > 1 ? 'SING-BOX VPN · АВТОПЕРЕКЛЮЧЕНИЕ' : 'SING-BOX VPN · ОДИН УЗЕЛ';
     $('#statusTitle').textContent = failoverOutbounds.length > 1 ? 'Автопереключение включено' : `VPN · ${node.name}`;
     $('#statusSub').textContent = (failoverOutbounds.length > 1
