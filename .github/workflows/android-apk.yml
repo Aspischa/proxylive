@@ -108,7 +108,7 @@ jobs:
             echo "::error title=zipalign not found::No executable zipalign under $SDK_ROOT/build-tools (ANDROID_HOME=$ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT)"
             exit 1
           fi
-          "$ZIPALIGN" -f -p -P 16 4 "$UNSIGNED" "$BASE"
+          "$ZIPALIGN" -p -f 4 "$UNSIGNED" "$BASE"
           python3 -m pip install --quiet --break-system-packages cryptography 2>/dev/null || python3 -m pip install --quiet cryptography
           # No pre-block zeros (build-85): forensic comparison with a
           # ColorOS-proven APK (Quattro) showed build-tools apksigner
