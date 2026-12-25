@@ -242,6 +242,15 @@ public class SingBoxVpnService extends VpnService {
         broadcastState();
     }
 
+    private String persistedStatusState() {
+        try {
+            return getSharedPreferences(STATUS_PREFS, Context.MODE_MULTI_PROCESS)
+                    .getString(STATUS_STATE, state);
+        } catch (Throwable ignored) {
+            return state;
+        }
+    }
+
     private void broadcastState() {
         Intent update = new Intent(ACTION_STATUS)
                 .setPackage(getPackageName())
@@ -254,6 +263,12 @@ public class SingBoxVpnService extends VpnService {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null || ACTION_DISCONNECT.equals(intent.getAction())) {
+            // Sticky restart after a watchdog halt (null intent) must not
+            // erase the published error with an empty "disconnected".
+            if (intent == null && "error".equals(persistedStatusState())) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
             stopTunnel();
             return START_NOT_STICKY;
         }
@@ -694,6 +709,7 @@ public class SingBoxVpnService extends VpnService {
     @Override
     public void onRevoke() {
         stopTunnel();
+        publishState("disconnected", "VPN-доступ отозван в настройках Android (система отключила туннель).");
         super.onRevoke();
     }
 
@@ -706,7 +722,14 @@ public class SingBoxVpnService extends VpnService {
             try { tun.close(); } catch (Exception ignored) { }
             tun = null;
         }
-        if (!"error".equals(state)) publishState("disconnected", "");
+        if ("connecting".equals(state) || "connected".equals(state)) {
+            // Stopped by the system before startup finished: keep a
+            // diagnosable error (with the last phase) instead of an empty
+            // "disconnected" that looks like a VPN permission problem.
+            publishState("error", startupPhaseCode + " · Служба остановлена Android до завершения запуска (onDestroy).");
+        } else if (!"error".equals(state) && !"disconnected".equals(state)) {
+            publishState("disconnected", "");
+        }
         super.onDestroy();
     }
 

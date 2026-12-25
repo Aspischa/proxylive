@@ -1351,7 +1351,7 @@ async function connectCatalogNode(nodeId) {
       engineStatus = await singBoxVpn.status();
       if (engineStatus.state === 'connected') break;
       if (engineStatus.state === 'error') throw new Error(engineStatus.error || 'sing-box не смог запустить этот профиль');
-      if (engineStatus.state === 'disconnected') throw new Error(engineStatus.error || 'Android остановил VPN-службу. Проверьте системное разрешение VPN и попробуйте ещё раз.');
+      if (engineStatus.state === 'disconnected') throw new Error(engineStatus.error || 'Android остановил VPN-службу до установления туннеля. Разрешение VPN при этом могло быть уже выдано — подробности и фаза остановки смотрите в отчёте для диагностики ниже.');
     }
     if (engineStatus.state !== 'connected') throw new Error(`VPN не запустился за 45 секунд. Код и этап: ${engineStatus.error || 'SB-UNKNOWN · приложение не получило состояние службы'}. Сообщите этот код для диагностики.`);
     // Check once more so immediate libbox errors after TUN creation are shown to the user.
