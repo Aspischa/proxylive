@@ -117,7 +117,7 @@ jobs:
           # SHA-256 digest of contents did not verify". The python signer
           # writes the block right after the entries (no alignment zeros,
           # no padding pair), like library/Play signing.
-          python3 scripts/python_sign_apk.py --input "$BASE" --output "$APK" --keystore signing/proxylive-release.p12 --schemes v1v2v3
+          python3 scripts/python_sign_apk.py --input "$BASE" --output "$APK" --keystore signing/proxylive-release.p12 --schemes v1v2v3 --padding-pair --v2-trailing-u32 --store-meta
           echo "Signed $APK once with V1+V2+V3 (python signer, RSA-3072 project key, no block alignment)"
       - name: Verify APK signatures (V1+V2+V3)
         run: |
@@ -228,6 +228,10 @@ jobs:
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)"
           echo "::notice title=quattro verify::$("$APKSIGNER" verify --verbose --print-certs /tmp/quattro.apk 2>&1 | grep '^Verified using' | paste -sd'|' - || true)"
+          echo "::notice title=ours META-INF zipinfo::$(unzip -Z -v /tmp/ours.apk 2>/dev/null | grep -A12 -E 'META-INF/.*\.(SF|RSA)$' | head -c 1800 | tr '\n' ' ' | sed 's/%/%25/g' || true)"
+          echo "::notice title=quattro META-INF zipinfo::$(unzip -Z -v /tmp/quattro.apk 2>/dev/null | grep -A12 -E 'META-INF/.*\.(SF|RSA)$' | head -c 1800 | tr '\n' ' ' | sed 's/%/%25/g' || true)"
+          echo "::notice title=ours entries head/tail::$( (unzip -Z1 /tmp/ours.apk | head -n 6; echo ...; unzip -Z1 /tmp/ours.apk | tail -n 6) | tr '\n' ' ' | sed 's/%/%25/g' || true)"
+          echo "::notice title=quattro entries head/tail::$( (unzip -Z1 /tmp/quattro.apk | head -n 6; echo ...; unzip -Z1 /tmp/quattro.apk | tail -n 6) | tr '\n' ' ' | sed 's/%/%25/g' || true)"
       - name: Expose Gradle diagnostics
         if: failure()
         run: |
@@ -293,7 +297,7 @@ jobs:
 
             Signed with the ProxyLive release key using APK Signature Schemes V1+V2+V3 (verified with `apksigner` in CI). The keystore in `signing/` is password-encrypted; its password is a GitHub Actions secret and is never published. Future signed builds use the same key, so they install as updates over this build.
 
-            Build 86: white-list rule-sets are now bundled into the APK as local files (refreshed from GitHub SagerNet rule-sets at build time; committed copies as fallback) and copied into the libbox working directory at startup — remote initial downloads failed SB-070 with 'no available network interface'. Removed the four fake demo locations (names with no servers/keys); only real user proxies and the GitHub catalog remain, with graceful empty states. Signing unchanged from build 85 (python signer, no pre-block zeros).
+            Build 87: adaptive libbox warm-up — SetupOptions is constructed once on the Application main thread with a persisted outcome flag (devices where that wedges/crashes skip it next launch; the service then constructs it on the main looper with a 15s timeout), fixing the SB-021 hang loop. Routing app list shows checked apps first. White/black lists are mutually exclusive. The catalog sources panel lists the bundled GitHub white-list rule-sets. Profile provider flow gained step-by-step hints. Signing: python signer output moved closer to apksig layout (padding pair, v2 trailing field, stored META-INF entries) while keeping zero pre-block padding.
           files: |
             Live-TG-Proxy-build-${{ github.run_number }}*.apk
             Live-TG-Proxy-source-build-${{ github.run_number }}.tar.gz

@@ -135,19 +135,19 @@ def parse_zip(data):
     }
 
 
-def make_lfh(name, data_deflated, crc, usize, time_date, flags):
+def make_lfh(name, data_deflated, crc, usize, time_date, flags, method=8):
     mtime, mdate = time_date
     header = struct.pack(
         "<IHHHHHIIIHH",
-        0x04034B50, 20, flags, 8, mtime, mdate, crc,
+        0x04034B50, 20, flags, method, mtime, mdate, crc,
         len(data_deflated), usize, len(name), 0,
     )
     return header + name + data_deflated
 
 
-def make_cd_record(template_raw, name, crc, csize, usize, lfh_off):
+def make_cd_record(template_raw, name, crc, csize, usize, lfh_off, method=8):
     rec = bytearray(template_raw[:46])
-    struct.pack_into("<H", rec, 10, 8)          # method: deflate
+    struct.pack_into("<H", rec, 10, method)          # method
     struct.pack_into("<I", rec, 16, crc)
     struct.pack_into("<I", rec, 20, csize)
     struct.pack_into("<I", rec, 24, usize)
@@ -221,6 +221,8 @@ def main():
                         help="zero-pad before the signing block to a 4096 boundary")
     parser.add_argument("--padding-pair", action="store_true",
                         help="add verity padding pair so block size is a 4096 multiple")
+    parser.add_argument("--store-meta", action="store_true",
+                    help="write META-INF signature entries STORED (method 0) instead of deflated")
     parser.add_argument("--v2-trailing-u32", action="store_true",
                         help="append trailing u32(0) to v2 signed_data (modern apksig)")
     parser.add_argument("--v3-min-sdk", type=int, default=V3_MIN_SDK)
@@ -293,13 +295,14 @@ def main():
     entries_section = bytearray(data[:zinfo["cd_off"]])
     new_cd_records = []
     for name, content in meta_entries:
-        compressed = deflate_raw(content)
+        compressed = content if args.store_meta else deflate_raw(content)
         crc = binascii.crc32(content) & 0xFFFFFFFF
         lfh_off = len(entries_section)
+        meta_method = 0 if args.store_meta else 8
         entries_section += make_lfh(
-            name, compressed, crc, len(content), time_date, flags)
+            name, compressed, crc, len(content), time_date, flags, meta_method)
         new_cd_records.append(make_cd_record(
-            records[0]["raw"], name, crc, len(compressed), len(content), lfh_off))
+            records[0]["raw"], name, crc, len(compressed), len(content), lfh_off, meta_method))
 
     if args.align_block_start:
         entries_section += b"\0" * ((-len(entries_section)) % 4096)

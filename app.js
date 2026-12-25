@@ -115,6 +115,8 @@ function openProviderAuth(provider) {
   pendingProvider = provider;
   const submit = document.getElementById('profileSubmit');
   if (submit) submit.textContent = provider === 'google' ? 'Войти через Google (подтвердить)' : 'Войти через GitHub (подтвердить)';
+  const hint = document.getElementById('profileProviderHint');
+  if (hint) { hint.hidden = false; hint.textContent = `1) Войдите через ${profileProviderLabel(provider)} в открывшемся окне. 2) Вернитесь в приложение. 3) Укажите имя ниже и нажмите кнопку подтверждения.`; }
   const url = provider === 'google' ? 'https://accounts.google.com/signin' : 'https://github.com/login';
   try {
     if (window.Capacitor?.Plugins?.Browser?.open) window.Capacitor.Plugins.Browser.open({ url });
@@ -902,7 +904,12 @@ function renderInstalledApps() {
     return;
   }
   const previousScrollTop = container.scrollTop;
-  container.innerHTML = filteredApps.map(app => {
+  const sortedApps = [...filteredApps].sort((a, b) => {
+    const sa = selectedApps.has(a.packageName) ? 0 : 1;
+    const sb = selectedApps.has(b.packageName) ? 0 : 1;
+    return sa - sb || (a.label || '').localeCompare(b.label || '', 'ru');
+  });
+  container.innerHTML = sortedApps.map(app => {
     const iconData = typeof app.iconData === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(app.iconData) ? app.iconData : '';
     return `<label class="installed-app"><input type="checkbox" data-app-package="${escapeAttr(app.packageName)}" ${selectedApps.has(app.packageName) ? 'checked' : ''}><span class="app-icon-wrap"><span class="app-letter">${escapeHtml((app.label || '?').trim().slice(0,1).toUpperCase())}</span>${iconData ? `<img class="app-icon" src="${iconData}" alt="" loading="lazy">` : ''}</span><span class="app-meta"><strong>${escapeHtml(app.label)}</strong><small>${escapeHtml(app.packageName)}</small></span><span class="app-checkmark">✓</span></label>`;
   }).join('');
@@ -1116,10 +1123,9 @@ const NODE_LISTS_KEY = 'live-tg-node-lists-v1';
 let nodeLists = (() => {
   try {
     const v = JSON.parse(localStorage.getItem(NODE_LISTS_KEY) || '{}');
-    return {
-      white: Array.isArray(v.white) ? v.white.filter(x => typeof x === 'string') : [],
-      black: Array.isArray(v.black) ? v.black.filter(x => typeof x === 'string') : []
-    };
+    const white = Array.isArray(v.white) ? v.white.filter(x => typeof x === 'string') : [];
+    const black = Array.isArray(v.black) ? v.black.filter(x => typeof x === 'string' && !white.includes(x)) : [];
+    return { white, black };
   } catch { return { white: [], black: [] }; }
 })();
 let catalogListFilter = 'all';
@@ -1127,7 +1133,13 @@ function persistNodeLists() { try { localStorage.setItem(NODE_LISTS_KEY, JSON.st
 function toggleNodeList(id, kind) {
   const arr = nodeLists[kind];
   const idx = arr.indexOf(id);
-  if (idx >= 0) arr.splice(idx, 1); else arr.push(id);
+  if (idx >= 0) arr.splice(idx, 1);
+  else {
+    arr.push(id);
+    const other = kind === 'white' ? nodeLists.black : nodeLists.white;
+    const oi = other.indexOf(id);
+    if (oi >= 0) other.splice(oi, 1);
+  }
   persistNodeLists();
   if (kind === 'black' && idx < 0 && id === activeCatalogNodeId) setActiveCatalogNode('');
   renderCatalog();
@@ -1459,7 +1471,7 @@ function renderCatalogSources() {
     const nodeCount = catalogNodes.filter(node => node.sourceUrl === source.url).length;
     const time = status.updatedAt ? new Date(status.updatedAt).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : 'не обновлялся';
     return `<div class="catalog-source-row"><span class="source-dot ${status.error ? 'error' : status.updatedAt ? 'ready' : ''}"></span><div class="source-copy"><strong>${escapeHtml(source.name)}</strong><small><a class="source-link" href="${escapeAttr(source.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(source.url)}</a></small></div><span class="source-count">${nodeCount} узлов</span><span class="source-time">${escapeHtml(time)}</span>${status.error ? `<small class="source-error">${escapeHtml(status.error)}</small>` : ''}<button class="source-fetch" data-refresh-source="${escapeAttr(source.id)}">Скачать / обновить</button>${source.custom ? `<button class="source-remove" data-remove-source="${escapeAttr(source.id)}" aria-label="Удалить источник">×</button>` : ''}</div>`;
-  }).join('');
+  }).join('') + '<div class="source-group-label">Белые списки · встроены в приложение</div>' + WHITELIST_RULESETS.map(rule => `<div class="catalog-source-row"><span class="source-dot ready"></span><div class="source-copy"><strong>${escapeHtml(rule.tag)} · белый список</strong><small><a class="source-link" href="${escapeAttr(rule.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(rule.url)}</a></small></div><span class="source-count">встроено в APK</span><span class="source-time">обновляется при сборке</span></div>`).join('');
   document.querySelectorAll('[data-refresh-source]').forEach(button => button.addEventListener('click', () => refreshCatalog(true, button.dataset.refreshSource)));
   document.querySelectorAll('[data-remove-source]').forEach(button => button.addEventListener('click', () => {
     const source = catalogSources.find(item => item.id === button.dataset.removeSource);

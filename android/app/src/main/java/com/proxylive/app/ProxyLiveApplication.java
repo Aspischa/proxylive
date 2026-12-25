@@ -42,14 +42,45 @@ public class ProxyLiveApplication extends Application {
             return;
         }
         appendWarmupLog("warmup-ok");
-        // NOTE (build-83): no SetupOptions probe here anymore. Creating it
-        // from Application.onCreate backfired twice: on the main thread it
-        // wedged forever on ColorOS (service never started), and on a
-        // background daemon thread it broke gomobile Seq initialization and
-        // killed the :singbox process in a restart loop on other devices
-        // (warmup.log showed repeated start/touch-ok with no progress).
-        // The service creates SetupOptions itself in ensureLibboxSetup
-        // (SB-021) on its worker thread, which is where it works.
+        // Adaptive SetupOptions warm-up (build-87): first-ever construction
+        // works on the main thread on some devices (Tecno, build-77 era)
+        // but wedges it on others (ColorOS), while construction on a
+        // background thread before any main-thread construction breaks
+        // gomobile Seq init on some devices (SB-021 hang/restart loop).
+        // So try once on the main thread, persist the outcome, and never
+        // retry a path that already killed or hung this process.
+        File probeStateFile = new File(getFilesDir(), "setup-probe-state");
+        String probeState = readSmallFile(probeStateFile);
+        if ("started".equals(probeState)) {
+            writeSmallFile(probeStateFile, "skip");
+            appendWarmupLog("setupoptions-main-skipped: previous main-thread construction never returned");
+        } else if (!"skip".equals(probeState)) {
+            writeSmallFile(probeStateFile, "started");
+            try {
+                Object created = new io.nekohasekai.libbox.SetupOptions();
+                writeSmallFile(probeStateFile, "ok");
+                appendWarmupLog("setupoptions-ok ref=" + System.identityHashCode(created));
+            } catch (Throwable error) {
+                writeSmallFile(probeStateFile, "skip");
+                appendWarmupLog("setupoptions-main-failed: " + error);
+                Log.e(TAG, "libbox SetupOptions main-thread probe failed", error);
+            }
+        } else {
+            appendWarmupLog("setupoptions-main-skipped (state=skip)");
+        }
+    }
+
+    private String readSmallFile(File file) {
+        try (BufferedReader reader = new BufferedReader(new FileReader(file))) {
+            String line = reader.readLine();
+            return line == null ? "" : line.trim();
+        } catch (Throwable ignored) { return ""; }
+    }
+
+    private void writeSmallFile(File file, String value) {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(value.getBytes(StandardCharsets.UTF_8));
+        } catch (Throwable ignored) { }
     }
 
     private void appendWarmupLog(String line) {

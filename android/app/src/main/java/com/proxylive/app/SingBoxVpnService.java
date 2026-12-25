@@ -313,7 +313,7 @@ public class SingBoxVpnService extends VpnService {
             // Locale only changes libbox's diagnostic language. Skip this optional native call during
             // startup so it cannot block the VPN path before setup; libbox's built-in locale is safe.
             publishPhase("SB-021", "Создание объекта параметров libbox");
-            SetupOptions setup = new SetupOptions();
+            SetupOptions setup = createSetupOptions();
             publishPhase("SB-022", "Передача базового каталога libbox");
             setup.setBasePath(base.getAbsolutePath());
             publishPhase("SB-023", "Передача рабочего каталога libbox");
@@ -359,6 +359,42 @@ public class SingBoxVpnService extends VpnService {
             libboxSetupComplete = true;
             publishPhase("SB-040", "Библиотека sing-box готова");
         }
+    }
+
+    /** Creates SetupOptions. If Application already proved main-thread
+     *  construction works on this device (setup-probe-state=ok), construct
+     *  directly. Otherwise construct on the main looper with a timeout so
+     *  a wedged constructor fails cleanly (SB-021 error) instead of
+     *  hanging the service thread or killing the process in a loop. */
+    private SetupOptions createSetupOptions() throws Exception {
+        String state = "";
+        try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(new File(getFilesDir(), "setup-probe-state")))) {
+            String line = reader.readLine();
+            state = line == null ? "" : line.trim();
+        } catch (Throwable ignored) { }
+        if ("ok".equals(state)) {
+            return new SetupOptions();
+        }
+        final SetupOptions[] holder = new SetupOptions[1];
+        final Throwable[] failure = new Throwable[1];
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+            try {
+                holder[0] = new SetupOptions();
+            } catch (Throwable error) {
+                failure[0] = error;
+            } finally {
+                latch.countDown();
+            }
+        });
+        if (!latch.await(15, java.util.concurrent.TimeUnit.SECONDS)) {
+            throw new IllegalStateException("Создание SetupOptions на главном потоке зависло (SB-021, тайм-аут 15с)");
+        }
+        if (failure[0] != null) {
+            if (failure[0] instanceof Exception) throw (Exception) failure[0];
+            throw new IllegalStateException("Создание SetupOptions не удалось: " + failure[0]);
+        }
+        return holder[0];
     }
 
     /** Copies bundled white-list rule-sets (assets/rule-sets/*.srs, refreshed

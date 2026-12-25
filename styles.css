@@ -226,3 +226,13 @@ body.compact-mode .installed-app{padding:7px 10px}
 .node-main-btn{color:#a18eff}
 .profile-providers{display:flex;flex-direction:column;gap:8px;margin:12px 0}
 button.top-avatar{border:0;cursor:pointer;font:inherit;color:inherit}
+
+/* build-87: button spacing, source group label, profile hint */
+.catalog-filters{gap:10px}
+.server-card-actions{gap:8px}
+.profile-actions{gap:10px;flex-wrap:wrap}
+.node-list-actions{gap:8px}
+.output-actions{gap:10px;flex-wrap:wrap}
+.node-list-filter{gap:8px}
+.source-group-label{margin:16px 0 6px;color:#8a90a3;font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase}
+.profile-hint{color:#a18eff;font-size:11px;line-height:1.55;margin:0 0 12px}
