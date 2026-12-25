@@ -135,7 +135,10 @@ public class SingBoxVpnService extends VpnService {
         stopping = false;
         publishPhase("SB-000", "Запуск службы sing-box");
         final String finalConfig = config;
-        new Thread(() -> startCore(finalConfig), "singbox-start").start();
+        // gomobile/Go calls on a plain thread can hit the Android goroutine
+        // stack limitation (golang/go#68760); give the startup thread a large
+        // stack so creating the first libbox objects cannot wedge on it.
+        new Thread(null, () -> startCore(finalConfig), "singbox-start", 8 * 1024 * 1024).start();
         return START_STICKY;
     }
 
@@ -161,10 +164,48 @@ public class SingBoxVpnService extends VpnService {
             setup.setLogMaxLines(3000);
             publishPhase("SB-026", "Настройка режима отладки libbox");
             setup.setDebug(false);
+            // Align with upstream SFA Bugs.fixAndroidStack: workaround for the
+            // Go Android goroutine-stack issue (golang/go#68760) on API 24-25
+            // and API 28+. Without it the native runtime can wedge on some
+            // devices during early libbox calls.
+            boolean fixAndroidStack = Build.VERSION.SDK_INT >= 28
+                    || Build.VERSION.SDK_INT == 24 || Build.VERSION.SDK_INT == 25
+                    || (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+            publishPhase("SB-027", "Настройка стека Android libbox (fixAndroidStack=" + fixAndroidStack + ")");
+            setup.setFixAndroidStack(fixAndroidStack);
+            // Remaining SFA-aligned options, applied tolerantly via reflection
+            // so a binding revision without one of these setters still starts.
+            publishPhase("SB-028", "Дополнительные параметры libbox");
+            setSetupOptionIfPresent(setup, "setCommandServerListenPort", int.class, 0);
+            setSetupOptionIfPresent(setup, "setCommandServerSecret", String.class, "");
+            setSetupOptionIfPresent(setup, "setCrashReportSource", String.class, "Application");
+            try {
+                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                setSetupOptionIfPresent(setup, "setAppVersion", String.class, String.valueOf(info.versionCode));
+                setSetupOptionIfPresent(setup, "setAppMarketingVersion", String.class, info.versionName);
+            } catch (Exception ignored) { }
+            try {
+                org.json.JSONObject metadata = new org.json.JSONObject();
+                metadata.put("os", "Android " + Build.VERSION.RELEASE);
+                metadata.put("sdk", Build.VERSION.SDK_INT);
+                metadata.put("manufacturer", Build.MANUFACTURER);
+                metadata.put("model", Build.MODEL);
+                setSetupOptionIfPresent(setup, "setPlatformMetadata", String.class, metadata.toString());
+            } catch (Exception ignored) { }
             publishPhase("SB-030", "Вызов libbox.setup");
             Libbox.setup(setup);
             libboxSetupComplete = true;
             publishPhase("SB-040", "Библиотека sing-box готова");
+        }
+    }
+
+    /** Tolerantly set an optional SetupOptions field via its generated setter (reflection keeps this bridge working across libbox binding revisions). */
+    private void setSetupOptionIfPresent(Object setup, String setterName, Class<?> type, Object value) {
+        try {
+            Method setter = setup.getClass().getMethod(setterName, type);
+            setter.invoke(setup, value);
+        } catch (Exception ignored) {
+            // Optional field not present in this binding revision — skip it.
         }
     }
 

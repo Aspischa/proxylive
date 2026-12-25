@@ -1386,7 +1386,8 @@ async function connectCatalogNode(nodeId) {
     const failedMessage = error?.message || 'Не удалось запустить sing-box; приложение продолжает работать';
     reportError(error, /VPN не запустился/.test(failedMessage) ? 'VPN не запустился' : 'Ошибка запуска sing-box', 'sing-box', {
       Узел: node.name, Протокол: node.protocol, Адрес: `${node.host}:${node.port || ''}`,
-      'Приложений через VPN': includedApplications.length
+      'Приложений через VPN': includedApplications.length,
+      'Logcat': 'adb logcat -s LiveTGProxySingBox (фазы SB-010…SB-090 покажут, где поток остановился)'
     });
   } finally {
     singBoxConnectInFlight = false;
