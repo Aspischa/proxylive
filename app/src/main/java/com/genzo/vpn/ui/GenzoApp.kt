@@ -1,0 +1,94 @@
+package com.genzo.vpn.ui
+
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.genzo.vpn.ui.screens.AppsScreen
+import com.genzo.vpn.ui.screens.HomeScreen
+import com.genzo.vpn.ui.screens.ServersScreen
+import com.genzo.vpn.ui.screens.SettingsScreen
+import com.genzo.vpn.ui.screens.SourcesScreen
+import com.genzo.vpn.ui.theme.GenzoTheme
+
+@Composable
+fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
+    val settings by viewModel.settings.collectAsState()
+    GenzoTheme(darkMode = settings.darkMode) {
+        var tab by rememberSaveable { androidx.compose.runtime.mutableStateOf(0) }
+        val snackbar = remember { SnackbarHostState() }
+        val message by viewModel.message.collectAsState()
+        val permissionIntent by viewModel.vpnPermissionIntent.collectAsState()
+        val vpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            viewModel.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
+        }
+        LaunchedEffect(permissionIntent) {
+            permissionIntent?.let {
+                vpnLauncher.launch(it)
+                viewModel.consumeVpnPermissionIntent()
+            }
+        }
+        LaunchedEffect(message) {
+            message?.let {
+                snackbar.showSnackbar(it)
+                viewModel.clearMessage()
+            }
+        }
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                NavigationBar {
+                    val items = listOf(
+                        Triple("Главная", Icons.Filled.Home, 0),
+                        Triple("Серверы", Icons.Filled.Dns, 1),
+                        Triple("Источники", Icons.Filled.CloudDownload, 2),
+                        Triple("Приложения", Icons.Filled.Apps, 3),
+                        Triple("Настройки", Icons.Filled.Settings, 4),
+                    )
+                    items.forEach { (label, icon, index) ->
+                        NavigationBarItem(
+                            selected = tab == index,
+                            onClick = { tab = index },
+                            icon = { Icon(icon, contentDescription = label) },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            },
+        ) { padding ->
+            Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+                when (tab) {
+                    0 -> HomeScreen(viewModel)
+                    1 -> ServersScreen(viewModel)
+                    2 -> SourcesScreen(viewModel)
+                    3 -> AppsScreen(viewModel)
+                    else -> SettingsScreen(viewModel)
+                }
+            }
+        }
+    }
+}

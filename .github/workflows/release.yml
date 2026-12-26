@@ -1,0 +1,72 @@
+name: Genzo release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_label:
+        description: Genzo version label (the requested v1/v2/v3 mapping)
+        required: true
+        type: choice
+        options: [v1, v2, v3]
+      version_code:
+        description: monotonically increasing Android versionCode
+        required: true
+        type: string
+        default: '1'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Check signing configuration
+        env:
+          KEYSTORE: ${{ secrets.GENZO_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.GENZO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GENZO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.GENZO_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing GitHub secret $name. Configure release signing in repository secrets; no unsigned APK will be published." >&2
+              exit 1
+            fi
+          done
+          printf '%s' "$KEYSTORE" | base64 -d > app/release.keystore
+      - name: Fetch and verify pinned libbox
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-libbox.sh
+      - name: Build signed release
+        env:
+          STORE_PASSWORD: ${{ secrets.GENZO_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GENZO_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.GENZO_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease \
+            -PversionLabel="${{ inputs.version_label }}" \
+            -PversionCode="${{ inputs.version_code }}" \
+            -PreleaseStorePassword="$STORE_PASSWORD" \
+            -PreleaseKeyAlias="$KEY_ALIAS" \
+            -PreleaseKeyPassword="$KEY_PASSWORD" \
+            --stacktrace
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          if gh release view "${{ inputs.version_label }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${{ inputs.version_label }}" "$APK" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "${{ inputs.version_label }}" "$APK" \
+              --repo "${{ github.repository }}" \
+              --title "Genzo ${{ inputs.version_label }}" \
+              --notes "Genzo Android VPN client. Core: sing-box/libbox 1.14.11. Version label: ${{ inputs.version_label }}."
+          fi

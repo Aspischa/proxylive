@@ -1,0 +1,29 @@
+name: Genzo CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Fetch and verify pinned libbox
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-libbox.sh
+      - name: Unit tests and debug APK
+        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genzo-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error

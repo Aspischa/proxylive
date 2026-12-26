@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Genzo" parent="android:Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/genzo_background</item>
+        <item name="android:colorAccent">@color/genzo_green</item>
+        <item name="android:statusBarColor">@color/genzo_background</item>
+        <item name="android:navigationBarColor">@color/genzo_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
