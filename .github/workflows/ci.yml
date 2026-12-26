@@ -45,9 +45,18 @@ jobs:
                   if len(errors) > 30:
                       print(f'::warning title=Additional compiler errors::{len(errors) - 30} errors omitted from annotations; full log is attached')
               else:
-                  message = '\n'.join(lines[-100:])[:3500]
-                  message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-                  print(f'::error title=Gradle diagnostics::{message}')
+                  markers = ('What went wrong:', 'Could not ', 'Caused by:', 'FAILURE:', 'Plugin [', 'Execution failed', 'Exception')
+                  indexes = [i for i, line in enumerate(lines) if any(marker in line for marker in markers)]
+                  if indexes:
+                      for number, index in enumerate(indexes[:12], 1):
+                          start = max(0, index - 3)
+                          message = '\n'.join(lines[start:min(len(lines), index + 5)])[:3500]
+                          message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                          print(f'::error title=Gradle cause {number}::{message}')
+                  else:
+                      message = '\n'.join(lines[:100])[:3500]
+                      message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                      print(f'::error title=Gradle diagnostics::{message}')
           PY
       - name: Publish build log
         if: always()
