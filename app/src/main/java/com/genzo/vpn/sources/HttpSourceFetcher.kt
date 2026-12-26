@@ -24,7 +24,8 @@ class HttpSourceFetcher {
     fun fetch(source: SourceDescriptor): FetchedSource {
         val url = source.url
         val uri = runCatching { java.net.URI(url) }.getOrNull()
-        require(uri?.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+            ?: throw IllegalArgumentException("Источник должен использовать корректный HTTP(S) URL")
+        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
             "Источник должен использовать корректный HTTP(S) URL"
         }
         require(uri.userInfo == null) { "URL с встроенными учётными данными не поддерживается" }
