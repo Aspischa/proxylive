@@ -93,7 +93,7 @@ object ProfileParser {
                         val type = (item as? JsonObject)?.string("type")?.lowercase()
                         if (type !in setOf("direct", "block", "dns")) add(item, index)
                     }
-                    nested != null -> nested.forEachIndexed(::add)
+                    nested != null -> nested.forEachIndexed { index, item -> add(item, index) }
                     element["v"] != null && element["add"] != null -> add(element, 0)
                     else -> add(element, 0)
                 }
@@ -479,7 +479,7 @@ object ProfileParser {
         else -> scheme.uppercase()
     }
 
-    private fun safeMessage(error: Exception): String {
+    private fun safeMessage(error: Throwable): String {
         val message = error.message ?: error.javaClass.simpleName
         return message
             .replace(Regex("(?i)(password|uuid|token|secret|key)\\s*[:=]\\s*[^\\s,}&]+"), "$1=[skryto]")

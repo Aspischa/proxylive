@@ -9,6 +9,7 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 
+@OptIn(ExperimentalEncodingApi::class)
 object SecureBackup {
     private const val HEADER = "GENZO1"
     private const val ITERATIONS = 120_000

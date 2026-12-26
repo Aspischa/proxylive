@@ -35,6 +35,16 @@ class GenzoPlatformInterface(
     private val packageManager = context.packageManager
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
+    private fun isConstrained(capabilities: android.net.NetworkCapabilities?): Boolean {
+        if (capabilities == null) return false
+        return runCatching {
+            val capability = android.net.NetworkCapabilities::class.java
+                .getField("NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED")
+                .getInt(null)
+            !capabilities.hasCapability(capability)
+        }.getOrDefault(false)
+    }
+
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
@@ -94,11 +104,7 @@ class GenzoPlatformInterface(
                     name,
                     index,
                     capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false,
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                        capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED) == false
-                    } else {
-                        false
-                    },
+                    isConstrained(capabilities),
                 )
                 listener.updateNetworkPath(network.toString())
             }

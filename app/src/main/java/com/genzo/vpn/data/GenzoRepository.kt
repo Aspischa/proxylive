@@ -202,7 +202,7 @@ class GenzoRepository private constructor(context: Context) {
                 latencyMs = latencyMs,
                 status = status,
                 testedAt = now,
-                error = error?.let(::sanitizeError),
+                error = error?.let(::sanitizeErrorMessage),
             ),
         )
     }
@@ -393,7 +393,10 @@ class GenzoRepository private constructor(context: Context) {
         require(uri.userInfo == null) { "URL с встроенными учётными данными не поддерживается" }
     }
 
-    private fun sanitizeError(error: Throwable): String = (error.message ?: error.javaClass.simpleName)
+    private fun sanitizeError(error: Throwable): String =
+        sanitizeErrorMessage(error.message ?: error.javaClass.simpleName)
+
+    private fun sanitizeErrorMessage(message: String): String = message
         .replace(Regex("(?i)(password|uuid|token|secret|key)\\s*[:=]\\s*[^\\s,}&]+"), "$1=[skryto]")
         .replace(Regex("[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s]+"), "[URL skryto]")
         .take(240)
