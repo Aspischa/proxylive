@@ -17,8 +17,8 @@ CI run `52024035503` успешно выполнил:
 and uploads `genzo-release-apk`; its result is tracked by the latest CI run.
 
 Device VPN tunnel, реальные protocol connections, latency through a server, per-app routing и
-установка signed APK ещё не проверены на Android hardware/emulator. Signed APK и GitHub Release
-пока не опубликованы.
+установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release пока не
+опубликован; signed APK доступен как Actions artifact `genzo-release-apk`.
 
 ## Состав исходников
 
