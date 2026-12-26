@@ -65,7 +65,25 @@ object ProfileParser {
             if (decoded != null && decoded.contains("://")) return parseLine(decoded)
             throw ProfileFormatException("Ожидается URI или JSON")
         }
+        if (trimmed.startsWith("vmess://", ignoreCase = true)) {
+            val payload = trimmed.substringAfter("://").substringBefore('#').substringBefore('?')
+            if (!payload.contains('@')) return parseVmessBase64(payload)
+        }
         return parseUri(normalizeShadowsocksLegacy(trimmed))
+    }
+
+    private fun parseVmessBase64(payload: String): ParsedProfile {
+        val decoded = runCatching { decodeBase64(payload) }.getOrNull()
+            ?: throw ProfileFormatException("Некорректный base64 VMess")
+        if (!decoded.trim().startsWith("{")) {
+            throw ProfileFormatException("VMess должен содержать JSON с полем add")
+        }
+        val result = parseJsonImport(decoded)
+        if (result.profiles.size == 1) return result.profiles.single()
+        if (result.profiles.isEmpty()) {
+            throw ProfileFormatException(result.errors.firstOrNull() ?: "Некорректный VMess JSON")
+        }
+        throw ProfileFormatException("VMess должен содержать один профиль")
     }
 
     private fun parseJsonImport(text: String): ParsedImport {
