@@ -11,7 +11,10 @@ CI run `52024035503` успешно выполнил:
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests;
 - `assembleDebug` и upload `genzo-debug-apk` как GitHub Actions artifact;
-- `assembleRelease` как unsigned validation build (release APK не публикуется этим CI).
+- `assembleRelease` как unsigned validation build (в том run release APK не публиковался).
+
+Текущая configuration additionally uses the repository signing file, verifies the release signature
+and uploads `genzo-release-apk`; its result is tracked by the latest CI run.
 
 Device VPN tunnel, реальные protocol connections, latency through a server, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. Signed APK и GitHub Release
@@ -49,19 +52,16 @@ bash scripts/fetch-libbox.sh
 ```
 
 CI (`.github/workflows/ci.yml`) performs the same fetch, unit tests and both APK builds.
-The debug APK is uploaded as a GitHub Actions artifact; the release build is only a validation build.
+The debug and signed release APKs are uploaded as separate GitHub Actions artifacts; neither
+artifact is a GitHub Release by itself.
 
 ## Release status
 
-No signed APK or GitHub Release has been published by this change. The release workflow
-(`.github/workflows/release.yml`) is intentionally gated on repository signing secrets:
-
-- `GENZO_KEYSTORE_BASE64`
-- `GENZO_KEYSTORE_PASSWORD`
-- `GENZO_KEY_ALIAS`
-- `GENZO_KEY_PASSWORD`
-
-The workflow accepts `v1`, `v2` or `v3` as the version label and a positive `versionCode`.
-The requested mapping between those labels and actual releases still needs an explicit decision.
-It never publishes an unsigned APK. A real VPN tunnel, protocol connectivity and on-device behavior
-must be validated before calling the corresponding features complete.
+Signing uses `signing/genzo-release.p12` and `signing/genzo-release.properties`. These files are
+intentionally committed at the user's request; the repository is public, so the key and its
+properties must be treated as public. No GitHub Release has been published by this change.
+The release workflow (`.github/workflows/release.yml`) uses these files and does not require
+GitHub Actions secrets. It accepts `v1`, `v2` or `v3` as the version label and a positive
+`versionCode`; the requested mapping between those labels and actual releases still needs an
+explicit decision. A real VPN tunnel, protocol connectivity and on-device behavior must be
+validated before calling the corresponding features complete.

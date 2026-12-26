@@ -22,15 +22,28 @@ android {
         buildConfigField("String", "CORE_VERSION", "\"1.14.11\"")
     }
 
+    val fileSigningProperties = java.util.Properties().apply {
+        rootProject.file("signing/genzo-release.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
+    }
+    val releaseKeystore = listOf(
+        rootProject.file("signing/genzo-release.p12"),
+        file("release.keystore"),
+    ).firstOrNull { it.isFile } ?: rootProject.file("signing/genzo-release.p12")
     val releaseStorePassword = providers.gradleProperty("releaseStorePassword")
+        .orElse(fileSigningProperties.getProperty("storePassword") ?: "")
     val releaseKeyAlias = providers.gradleProperty("releaseKeyAlias")
+        .orElse(fileSigningProperties.getProperty("keyAlias") ?: "")
     val releaseKeyPassword = providers.gradleProperty("releaseKeyPassword")
-    val hasReleaseSigning = releaseStorePassword.isPresent && releaseKeyAlias.isPresent && releaseKeyPassword.isPresent
+        .orElse(fileSigningProperties.getProperty("keyPassword") ?: "")
+    val hasReleaseSigning = releaseKeystore.isFile &&
+        releaseStorePassword.get().isNotBlank() &&
+        releaseKeyAlias.get().isNotBlank() &&
+        releaseKeyPassword.get().isNotBlank()
 
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file("release.keystore")
+                storeFile = releaseKeystore
                 storePassword = releaseStorePassword.get()
                 keyAlias = releaseKeyAlias.get()
                 keyPassword = releaseKeyPassword.get()

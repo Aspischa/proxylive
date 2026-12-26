@@ -27,6 +27,18 @@ jobs:
         run: |
           set -o pipefail
           ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee genzo-build.log
+      - name: Verify signed release APK
+        if: success()
+        shell: bash
+        run: |
+          set -o pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose "$APK" 2>&1 | tee /tmp/genzo-release-signature.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/genzo-release-signature.txt
       - name: Show Gradle diagnostics
         if: failure()
         run: |
@@ -69,4 +81,9 @@ jobs:
         with:
           name: genzo-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genzo-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

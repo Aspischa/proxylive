@@ -37,36 +37,33 @@ jobs:
             echo "versionCode must be a positive integer" >&2
             exit 1
           fi
-      - name: Check signing configuration
-        env:
-          KEYSTORE: ${{ secrets.GENZO_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.GENZO_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.GENZO_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.GENZO_KEY_PASSWORD }}
+      - name: Check file signing configuration
         run: |
-          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [[ -z "${!name}" ]]; then
-              echo "Missing GitHub secret $name. Configure release signing in repository secrets; no unsigned APK will be published." >&2
-              exit 1
-            fi
-          done
-          printf '%s' "$KEYSTORE" | base64 -d > app/release.keystore
+          test -s signing/genzo-release.p12
+          test -s signing/genzo-release.properties
+          python3 - <<'PY'
+          from pathlib import Path
+          properties = {}
+          for line in Path('signing/genzo-release.properties').read_text().splitlines():
+              if line.strip() and not line.lstrip().startswith('#'):
+                  key, separator, value = line.partition('=')
+                  if separator:
+                      properties[key.strip()] = value
+          required = ('storePassword', 'keyAlias', 'keyPassword')
+          missing = [key for key in required if not properties.get(key)]
+          if missing:
+              raise SystemExit('Missing file signing properties: ' + ', '.join(missing))
+          print('File signing configuration is present')
+          PY
       - name: Fetch and verify pinned libbox
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-libbox.sh
       - name: Build signed release
-        env:
-          STORE_PASSWORD: ${{ secrets.GENZO_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.GENZO_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.GENZO_KEY_PASSWORD }}
         run: |
           ./gradlew assembleRelease \
             -PversionLabel="${{ inputs.version_label }}" \
             -PversionCode="${{ inputs.version_code }}" \
-            -PreleaseStorePassword="$STORE_PASSWORD" \
-            -PreleaseKeyAlias="$KEY_ALIAS" \
-            -PreleaseKeyPassword="$KEY_PASSWORD" \
             --stacktrace
       - name: Verify signed APK
         shell: bash
