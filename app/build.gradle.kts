@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -22,7 +23,7 @@ android {
         buildConfigField("String", "CORE_VERSION", "\"1.14.11\"")
     }
 
-    val fileSigningProperties = java.util.Properties().apply {
+    val fileSigningProperties = Properties().apply {
         rootProject.file("signing/genzo-release.properties").takeIf { it.isFile }?.inputStream()?.use { load(it) }
     }
     val releaseKeystore = listOf(
