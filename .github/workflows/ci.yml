@@ -23,7 +23,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-libbox.sh
       - name: Unit tests and debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace --console=plain 2>&1 | tee genzo-build.log
+      - name: Show Gradle diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('genzo-build.log')
+          if not p.exists():
+              print('No Gradle log was produced.')
+          else:
+              lines = p.read_text(errors='replace').splitlines()
+              markers = ('What went wrong:', 'Execution failed for task', 'error:', 'e: ', 'FAILED', 'Could not ')
+              starts = [i for i, line in enumerate(lines) if any(marker in line for marker in markers)]
+              start = max(0, starts[0] - 4) if starts else max(0, len(lines) - 160)
+              message = '\n'.join(lines[start:start + 180])
+              message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print(f'::error title=Gradle diagnostics::{message}')
+          PY
+      - name: Publish build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genzo-build-log
+          path: genzo-build.log
+          if-no-files-found: warn
       - uses: actions/upload-artifact@v4
         with:
           name: genzo-debug-apk
