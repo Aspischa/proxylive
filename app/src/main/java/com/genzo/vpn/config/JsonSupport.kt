@@ -2,6 +2,7 @@ package com.genzo.vpn.config
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -17,29 +18,26 @@ internal val configJson = Json {
     prettyPrint = false
 }
 
+private fun jsonElement(value: Any?): JsonElement = when (value) {
+    null -> JsonNull
+    is JsonElement -> value
+    is String -> JsonPrimitive(value)
+    is Number -> JsonPrimitive(value)
+    is Boolean -> JsonPrimitive(value)
+    else -> JsonPrimitive(value.toString())
+}
+
 internal fun jsonObjectOf(vararg values: Pair<String, Any?>): JsonObject = buildJsonObject {
     values.forEach { (key, value) ->
         when (value) {
             null -> Unit
-            is JsonElement -> put(key, value)
-            is String -> put(key, value)
-            is Number -> put(key, value)
-            is Boolean -> put(key, value)
             is Iterable<*> -> putJsonArray(key) {
-                value.forEach { item ->
-                    when (item) {
-                        is JsonElement -> add(item)
-                        is String -> add(item)
-                        is Number -> add(item)
-                        is Boolean -> add(item)
-                        else -> add(item.toString())
-                    }
-                }
+                value.forEach { item -> add(jsonElement(item)) }
             }
             is Map<*, *> -> putJsonObject(key) {
-                value.forEach { (mapKey, mapValue) -> put(mapKey.toString(), mapValue?.toString()) }
+                value.forEach { (mapKey, mapValue) -> put(mapKey.toString(), jsonElement(mapValue)) }
             }
-            else -> put(key, value.toString())
+            else -> put(key, jsonElement(value))
         }
     }
 }

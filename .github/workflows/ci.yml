@@ -37,12 +37,17 @@ jobs:
               print('No Gradle log was produced.')
           else:
               lines = p.read_text(errors='replace').splitlines()
-              markers = ('What went wrong:', 'Execution failed for task', 'error:', 'e: ', 'FAILED', 'Could not ')
-              starts = [i for i, line in enumerate(lines) if any(marker in line for marker in markers)]
-              start = max(0, starts[0] - 4) if starts else max(0, len(lines) - 160)
-              message = '\n'.join(lines[start:start + 180])
-              message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
-              print(f'::error title=Gradle diagnostics::{message}')
+              errors = [line for line in lines if line.startswith('e: ') or line.startswith('error:')]
+              if errors:
+                  for number, line in enumerate(errors[:30], 1):
+                      message = line[:3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                      print(f'::error title=Compiler error {number}::{message}')
+                  if len(errors) > 30:
+                      print(f'::warning title=Additional compiler errors::{len(errors) - 30} errors omitted from annotations; full log is attached')
+              else:
+                  message = '\n'.join(lines[-100:])[:3500]
+                  message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                  print(f'::error title=Gradle diagnostics::{message}')
           PY
       - name: Publish build log
         if: always()

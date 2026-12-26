@@ -16,7 +16,7 @@ internal fun decodeBase64Url(value: String): String = decodeBase64(value)
 
 @OptIn(ExperimentalEncodingApi::class)
 internal fun encodeBase64Url(value: ByteArray): String =
-    Base64.UrlSafe.withoutPadding().encode(value)
+    Base64.UrlSafe.encode(value).trimEnd('=')
 
 internal fun percentDecode(value: String): String =
     URLDecoder.decode(value.replace("+", "%2B"), "UTF-8")

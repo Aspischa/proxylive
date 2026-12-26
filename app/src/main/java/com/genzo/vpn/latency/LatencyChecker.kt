@@ -159,7 +159,8 @@ class LatencyChecker(
 
     private fun validateLatencyUrl(value: String) {
         val uri = runCatching { URI(value) }.getOrNull()
-        require(uri?.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
+            ?: throw IllegalArgumentException("Укажите корректный HTTP(S) URL для проверки")
+        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
             "Укажите корректный HTTP(S) URL для проверки"
         }
         require(uri.userInfo == null) { "URL проверки не должен содержать учётные данные" }

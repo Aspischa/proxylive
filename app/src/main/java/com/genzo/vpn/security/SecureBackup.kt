@@ -24,9 +24,9 @@ object SecureBackup {
         val encrypted = cipher.doFinal(plainText.toByteArray(Charsets.UTF_8))
         return listOf(
             HEADER,
-            Base64.UrlSafe.withoutPadding().encode(salt),
-            Base64.UrlSafe.withoutPadding().encode(iv),
-            Base64.UrlSafe.withoutPadding().encode(encrypted),
+            encodeUrl(salt),
+            encodeUrl(iv),
+            encodeUrl(encrypted),
         ).joinToString(".")
     }
 
@@ -34,15 +34,22 @@ object SecureBackup {
     fun decrypt(encoded: String, password: String): String {
         val parts = encoded.trim().split('.')
         require(parts.size == 4 && parts[0] == HEADER) { "Некорректный формат копии Genzo" }
-        val salt = Base64.UrlSafe.withoutPadding().decode(parts[1])
-        val iv = Base64.UrlSafe.withoutPadding().decode(parts[2])
-        val encrypted = Base64.UrlSafe.withoutPadding().decode(parts[3])
+        val salt = decodeUrl(parts[1])
+        val iv = decodeUrl(parts[2])
+        val encrypted = decodeUrl(parts[3])
         require(iv.size == 12) { "Повреждён вектор инициализации" }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, passwordKey(password, salt), GCMParameterSpec(128, iv))
         val plain = runCatching { cipher.doFinal(encrypted) }
             .getOrElse { throw SecurityException("Неверный пароль или повреждённая копия") }
         return String(plain, Charsets.UTF_8)
+    }
+
+    private fun encodeUrl(value: ByteArray): String = Base64.UrlSafe.encode(value).trimEnd('=')
+
+    private fun decodeUrl(value: String): ByteArray {
+        val padded = value.padEnd((value.length + 3) / 4 * 4, '=')
+        return Base64.UrlSafe.decode(padded)
     }
 
     private fun passwordKey(password: String, salt: ByteArray): SecretKeySpec {

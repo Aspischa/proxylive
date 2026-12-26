@@ -84,7 +84,7 @@ object ProfileParser {
             }
         }
         when (element) {
-            is JsonArray -> element.forEachIndexed(::add)
+            is JsonArray -> element.forEachIndexed { index, item -> add(item, index) }
             is JsonObject -> {
                 val outbounds = element["outbounds"] as? JsonArray
                 val nested = element["profiles"] as? JsonArray

@@ -94,7 +94,11 @@ class GenzoPlatformInterface(
                     name,
                     index,
                     capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false,
-                    capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_CONSTRAINED) == true,
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                        capabilities?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_BANDWIDTH_CONSTRAINED) == false
+                    } else {
+                        false
+                    },
                 )
                 listener.updateNetworkPath(network.toString())
             }
