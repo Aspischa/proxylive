@@ -9,27 +9,35 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DEST="$ROOT/app/libs"
 mkdir -p "$DEST"
 
-if ! command -v gh >/dev/null 2>&1; then
-  echo "GitHub CLI (gh) is required to fetch the pinned libbox AAR." >&2
-  exit 1
-fi
-
 fetch_and_verify() {
   local asset="$1" expected="$2" output="$3"
   if [[ -f "$output" ]] && [[ "$(sha256sum "$output" | cut -d' ' -f1)" == "$expected" ]]; then
     echo "Verified existing $asset"
     return
   fi
-  rm -f "$output"
-  gh release download "$VERSION" --repo "$REPO" --pattern "$asset" --dir "$DEST"
-  local actual
-  actual="$(sha256sum "$DEST/$asset" | cut -d' ' -f1)"
-  if [[ "$actual" != "$expected" ]]; then
-    rm -f "$DEST/$asset"
-    echo "SHA-256 mismatch for $asset: expected $expected, got $actual" >&2
-    exit 1
+  rm -f "$output" "$DEST/$asset"
+  local url="https://github.com/$REPO/releases/download/$VERSION/$asset"
+  echo "Fetching $asset from the pinned release"
+  if ! curl -fL --retry 3 --connect-timeout 20 --max-time 300 -o "$output" "$url"; then
+    rm -f "$output"
+    echo "Direct download failed; trying GitHub CLI" >&2
+    if ! command -v gh >/dev/null 2>&1; then
+      echo "::error title=libbox download failed::curl is unavailable and GitHub CLI is not installed" >&2
+      return 1
+    fi
+    if ! gh release download "$VERSION" --repo "$REPO" --pattern "$asset" --dir "$DEST"; then
+      echo "::error title=libbox download failed::Both direct download and gh release download failed for $asset" >&2
+      return 1
+    fi
+    mv "$DEST/$asset" "$output"
   fi
-  mv "$DEST/$asset" "$output"
+  local actual
+  actual="$(sha256sum "$output" | cut -d' ' -f1)"
+  if [[ "$actual" != "$expected" ]]; then
+    rm -f "$output"
+    echo "::error title=libbox checksum mismatch::$asset expected $expected, got $actual" >&2
+    return 1
+  fi
   echo "Verified $asset ($actual)"
 }
 
