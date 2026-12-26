@@ -1,6 +1,7 @@
 package com.genzo.vpn.latency
 
 import com.genzo.vpn.core.GenzoVpnService
+import java.io.IOException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -9,7 +10,9 @@ import javax.net.SocketFactory
 class ProtectedSocketFactory(
     private val delegate: SocketFactory = SocketFactory.getDefault(),
     private val protector: (Socket) -> Unit = { socket ->
-        GenzoVpnService.activeService?.protectSocket(socket) ?: Unit
+        val service = GenzoVpnService.activeService
+            ?: throw IOException("Genzo VPN service is not active")
+        service.protectSocket(socket)
     },
 ) : SocketFactory() {
     override fun createSocket(): Socket = delegate.createSocket().also(protector)

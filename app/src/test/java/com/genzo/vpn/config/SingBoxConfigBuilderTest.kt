@@ -23,4 +23,22 @@ class SingBoxConfigBuilderTest {
         assertTrue(config.indexOf("10.0.0.0/8") < config.indexOf("b.example.com"))
         assertTrue(!config.contains("dns.google"))
     }
+
+    @Test
+    fun customDnsIsUsedEvenWithoutProxyDetour() {
+        val profile = ProfileParser.parseRequired("socks://user:pass@proxy.example.com:1080").single()
+        val config = SingBoxConfigBuilder.build(
+            selected = profile,
+            proxyPort = 19081,
+            tun = false,
+            settings = CoreSettings(
+                dnsMode = "CUSTOM",
+                customDnsUrl = "https://dns.example.com/dns-query",
+                dnsThroughProxy = false,
+            ),
+        )
+        assertTrue(config.contains("\"final\":\"remote\""))
+        assertTrue(config.contains("\"detour\":\"direct\""))
+        assertTrue(config.contains("https://dns.example.com/dns-query"))
+    }
 }

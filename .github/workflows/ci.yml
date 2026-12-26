@@ -22,11 +22,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-libbox.sh
-      - name: Unit tests and debug APK
+      - name: Unit tests and APK builds
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew testDebugUnitTest assembleDebug --stacktrace --console=plain 2>&1 | tee genzo-build.log
+          ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee genzo-build.log
       - name: Show Gradle diagnostics
         if: failure()
         run: |

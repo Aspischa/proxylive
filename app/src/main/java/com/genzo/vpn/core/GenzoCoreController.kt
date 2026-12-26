@@ -23,6 +23,7 @@ import io.nekohasekai.libbox.SetupOptions
 import io.nekohasekai.libbox.StatusMessage
 import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
@@ -88,7 +89,7 @@ class GenzoCoreController(
                 settings = settings,
                 routingGroups = repository.routingGroups(),
             )
-            if (server == null) Libbox.checkConfig(config)
+            Libbox.checkConfig(config)
             if (server == null) {
                 server = Libbox.newCommandServer(serverHandler, platform).also { it.start() }
             }
@@ -111,6 +112,10 @@ class GenzoCoreController(
                     tunActive = tun && platform.vpnService?.tunActive == true,
                 ),
             )
+        } catch (cancellation: CancellationException) {
+            closeCore()
+            publish(CoreState())
+            throw cancellation
         } catch (error: Throwable) {
             closeCore()
             publish(

@@ -67,7 +67,7 @@ object SingBoxConfigBuilder {
         }
 
         val customDns = settings.dnsMode == "CUSTOM" && settings.customDnsUrl.startsWith("https://")
-        val dnsFinal = if (customDns && settings.dnsThroughProxy) "remote" else "local"
+        val dnsFinal = if (customDns) "remote" else "local"
         val dnsServers = buildJsonArray {
             add(
                 jsonObjectOf(

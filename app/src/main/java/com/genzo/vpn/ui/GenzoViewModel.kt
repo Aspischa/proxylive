@@ -205,6 +205,8 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun safeMessage(error: Throwable): String = (error.message ?: error.javaClass.simpleName)
+        .replace(Regex("(?i)(password|uuid|token|secret|key)\\s*[:=]\\s*[^\\s,}&]+"), "$1=[skryto]")
+        .replace(Regex("(?i)\\\"(password|uuid|token|secret|key)\\\"\\s*:\\s*\\\"[^\\\"]*\\\""), "\"$1\":\"[skryto]\"")
         .replace(Regex("[a-zA-Z][a-zA-Z0-9+.-]*://[^\\s]+"), "[URL skryto]")
         .take(240)
 }

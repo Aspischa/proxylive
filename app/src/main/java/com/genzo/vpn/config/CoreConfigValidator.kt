@@ -1,11 +1,15 @@
 package com.genzo.vpn.config
 
+import java.net.URI
+
 /** Small validation layer used before native core startup; native checkConfig remains authoritative. */
 object CoreConfigValidator {
     fun validate(settings: CoreSettings) {
         if (settings.dnsMode == "CUSTOM") {
-            require(settings.customDnsUrl.startsWith("https://")) {
-                "Пользовательский DNS должен использовать HTTPS"
+            val uri = runCatching { URI(settings.customDnsUrl) }.getOrNull()
+                ?: throw IllegalArgumentException("Пользовательский DNS должен использовать HTTPS")
+            require(uri.scheme == "https" && !uri.host.isNullOrBlank() && uri.userInfo == null) {
+                "Пользовательский DNS должен быть HTTPS URL без встроенных учётных данных"
             }
         }
         require(settings.defaultOutbound == "proxy" || settings.defaultOutbound == "direct") {

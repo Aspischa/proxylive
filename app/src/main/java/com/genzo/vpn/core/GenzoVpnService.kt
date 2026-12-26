@@ -200,9 +200,8 @@ class GenzoVpnService : VpnService() {
     }
 
     internal fun protectSocket(socket: Socket): Boolean {
-        val protected = protect(socket)
-        if (!protected && tunActive) throw IOException("Android отклонил protect для локального прокси")
-        return protected
+        if (!protect(socket)) throw IOException("Android отклонил protect для локального прокси")
+        return true
     }
 
     private fun showNotification(title: String, text: String) {

@@ -48,8 +48,8 @@ class GenzoPlatformInterface(
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        val service = vpnService
-        if (service?.tunActive == true && !service.protect(fd)) {
+        val service = vpnService ?: throw IllegalStateException("VPN service is not active")
+        if (!service.protect(fd)) {
             throw SecurityException("Android отклонил protect для сокета ядра")
         }
     }
