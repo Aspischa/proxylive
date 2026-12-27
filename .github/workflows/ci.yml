@@ -11,10 +11,10 @@ on:
         type: boolean
         default: false
       version_label:
-        description: Git tag and Android version label for the release (v1-v4)
+        description: Git tag and Android version label for the release (v1-v5)
         required: true
         type: choice
-        options: [v1, v2, v3, v4]
+        options: [v1, v2, v3, v4, v5]
         default: v1
       version_code:
         description: Android versionCode for the published release
