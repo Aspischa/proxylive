@@ -15,6 +15,7 @@ import com.genzo.vpn.data.SourceTypes
 import com.genzo.vpn.data.exportBackup
 import com.genzo.vpn.data.importBackup
 import com.genzo.vpn.latency.LatencyChecker
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
@@ -245,8 +246,12 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun launchAction(block: suspend () -> Unit) = viewModelScope.launch {
-        runCatching { block() }.onFailure { error ->
+    private fun launchAction(block: suspend () -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        try {
+            block()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
             _message.value = safeMessage(error)
         }
     }

@@ -10,6 +10,7 @@ import com.genzo.vpn.data.ProfileEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -64,7 +65,7 @@ class LatencyChecker(
             _progress.value = LatencyProgress(message = "Добавьте профили перед проверкой")
             return
         }
-        job = scope.launch {
+        job = scope.launch(Dispatchers.IO) {
             var completed = 0
             try {
                 val settings = repository.settings()

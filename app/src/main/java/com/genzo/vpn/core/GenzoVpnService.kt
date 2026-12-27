@@ -25,7 +25,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
@@ -118,9 +117,13 @@ class GenzoVpnService : VpnService() {
 
     override fun onDestroy() {
         scope.cancel()
-        runBlocking(Dispatchers.IO) { controller.stop() }
-        closeTun()
-        if (activeService === this) activeService = null
+        val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanupScope.launch {
+            runCatching { controller.stop() }
+            closeTun()
+            if (activeService === this@GenzoVpnService) activeService = null
+            cleanupScope.cancel()
+        }
         super.onDestroy()
     }
 

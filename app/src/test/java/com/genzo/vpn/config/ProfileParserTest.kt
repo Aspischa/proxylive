@@ -50,6 +50,23 @@ class ProfileParserTest {
     }
 
     @Test
+    fun parsesSubscriptionNamesWithUnescapedCharacters() {
+        val profile = ProfileParser.parseRequired(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls#My server | test %",
+        ).single()
+        assertEquals("My server | test %", profile.name)
+        assertEquals("example.com", profile.host)
+    }
+
+    @Test
+    fun parsesUnescapedSpaceInRemarksQuery() {
+        val profile = ProfileParser.parseRequired(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&remarks=My server",
+        ).single()
+        assertEquals("My server", profile.name)
+    }
+
+    @Test
     fun rejectsUnknownProtocolsWithoutSubstitution() {
         val result = ProfileParser.parse("mrtt://secret@example.com:443")
         assertTrue(result.profiles.isEmpty())

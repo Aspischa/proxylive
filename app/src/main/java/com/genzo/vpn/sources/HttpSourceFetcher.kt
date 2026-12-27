@@ -1,6 +1,7 @@
 package com.genzo.vpn.sources
 
 import com.genzo.vpn.config.configJson
+import com.genzo.vpn.config.decodeBase64
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -43,7 +44,7 @@ class HttpSourceFetcher {
 
     private fun fetchGithubDocuments(target: GithubTarget): List<FetchedDocument> {
         target.path?.let { path ->
-            return listOf(FetchedDocument(path, fetchText(target.rawUrl()).text))
+            return listOf(FetchedDocument(path, fetchGithubDocument(target, path)))
         }
 
         val response = client.newCall(request(target.apiUrl(), github = true)).execute()
@@ -72,7 +73,43 @@ class HttpSourceFetcher {
             )
         }
         return selectedPaths.map { path ->
-            FetchedDocument(path, fetchText(target.rawUrl(path)).text)
+            FetchedDocument(path, fetchGithubDocument(target, path))
+        }
+    }
+
+    private fun fetchGithubDocument(target: GithubTarget, path: String): String {
+        try {
+            return fetchText(target.rawUrl(path)).text
+        } catch (rawError: Exception) {
+            try {
+                return fetchGithubApiText(target, path)
+            } catch (apiError: Exception) {
+                throw SourceFetchException(
+                    "GitHub: не удалось загрузить файл $path через RAW и API. " +
+                        "RAW: ${rawError.message ?: rawError.javaClass.simpleName}; " +
+                        "API: ${apiError.message ?: apiError.javaClass.simpleName}",
+                )
+            }
+        }
+    }
+
+    private fun fetchGithubApiText(target: GithubTarget, path: String): String {
+        val encodedPath = path.split('/').joinToString("/") { GithubUrl.encodeSegment(it) }
+        val ref = GithubUrl.encodeSegment(target.ref ?: "HEAD")
+        val url = "https://api.github.com/repos/${target.owner}/${target.repository}" +
+            "/contents/$encodedPath?ref=$ref"
+        val response = client.newCall(request(url, github = true)).execute()
+        response.use {
+            if (!it.isSuccessful) throw SourceFetchException("GitHub API: HTTP ${it.code}")
+            val body = it.body?.string() ?: throw SourceFetchException("Пустой ответ GitHub API")
+            val root = runCatching { configJson.parseToJsonElement(body).jsonObject }
+                .getOrElse { throw SourceFetchException("GitHub API вернул некорректный JSON") }
+            val encoding = (root["encoding"] as? JsonPrimitive)?.content
+            val content = (root["content"] as? JsonPrimitive)?.content
+            if (encoding != "base64" || content.isNullOrBlank()) {
+                throw SourceFetchException("GitHub API не вернул содержимое файла")
+            }
+            return decodeBase64(content)
         }
     }
 

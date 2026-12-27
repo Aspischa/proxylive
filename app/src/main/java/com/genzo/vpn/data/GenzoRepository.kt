@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.URI
 import java.util.UUID
 
@@ -31,6 +33,7 @@ class GenzoRepository private constructor(context: Context) {
     internal val database: GenzoDatabase = GenzoDatabase.get(context)
     internal val secureStore: SecureStore = SecureStore(context)
     private val fetcher = HttpSourceFetcher()
+    private val sourceUpdateMutex = Mutex()
 
     val profiles: Flow<List<ProfileEntity>> get() = database.profileDao().observe()
     val sources: Flow<List<SourceEntity>> get() = database.sourceDao().observe()
@@ -82,7 +85,12 @@ class GenzoRepository private constructor(context: Context) {
         return ImportResult(parsed.profiles.size, parsed.errors)
     }
 
-    suspend fun addSource(name: String, type: String, url: String, scheduleMinutes: Int): String {
+    suspend fun addSource(name: String, type: String, url: String, scheduleMinutes: Int): String =
+        sourceUpdateMutex.withLock {
+            addSourceLocked(name, type, url, scheduleMinutes)
+        }
+
+    private suspend fun addSourceLocked(name: String, type: String, url: String, scheduleMinutes: Int): String {
         SourceTypes.validate(type)
         require(name.isNotBlank()) { "Название источника не может быть пустым" }
         require(scheduleMinutes in 15..7 * 24 * 60) { "Интервал должен быть от 15 минут до 7 дней" }
@@ -124,7 +132,13 @@ class GenzoRepository private constructor(context: Context) {
         }
         if (existing != null) {
             preferences.edit().putBoolean(EXAMPLE_SOURCE_ADDED, true).apply()
-            return null
+            // A previous process may have been interrupted before the first
+            // successful import. Retry it instead of leaving an empty source.
+            return if (existing.lastSuccessAt == null || existing.lastError != null) {
+                updateSource(existing.id)
+            } else {
+                null
+            }
         }
         if (preferences.getBoolean(EXAMPLE_SOURCE_ADDED, false)) return null
 
@@ -138,7 +152,11 @@ class GenzoRepository private constructor(context: Context) {
         return updateSource(sourceId)
     }
 
-    suspend fun updateSource(sourceId: String): SourceUpdateResult {
+    suspend fun updateSource(sourceId: String): SourceUpdateResult = withContext(Dispatchers.IO) {
+        sourceUpdateMutex.withLock { updateSourceLocked(sourceId) }
+    }
+
+    private suspend fun updateSourceLocked(sourceId: String): SourceUpdateResult {
         val source = database.sourceDao().byId(sourceId)
             ?: return SourceUpdateResult(sourceId, "Источник", false, error = "Источник не найден")
         if (source.type == SourceTypes.MANUAL) {
@@ -170,22 +188,28 @@ class GenzoRepository private constructor(context: Context) {
         }
     }
 
-    suspend fun updateAllSources(): List<SourceUpdateResult> =
-        database.sourceDao().enabled().filter { it.type != SourceTypes.MANUAL }.map { updateSource(it.id) }
-
-    suspend fun deleteSource(sourceId: String) = database.withTransaction {
-        database.profileDao().deleteBySource(sourceId)
-        database.snapshotDao().deleteBySource(sourceId)
-        database.sourceDao().deleteById(sourceId)
+    suspend fun updateAllSources(): List<SourceUpdateResult> = withContext(Dispatchers.IO) {
+        sourceUpdateMutex.withLock {
+            database.sourceDao().enabled().filter { it.type != SourceTypes.MANUAL }
+                .map { updateSourceLocked(it.id) }
+        }
     }
 
-    suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) {
+    suspend fun deleteSource(sourceId: String) = sourceUpdateMutex.withLock {
+        database.withTransaction {
+            database.profileDao().deleteBySource(sourceId)
+            database.snapshotDao().deleteBySource(sourceId)
+            database.sourceDao().deleteById(sourceId)
+        }
+    }
+
+    suspend fun setSourceEnabled(sourceId: String, enabled: Boolean) = sourceUpdateMutex.withLock {
         database.sourceDao().byId(sourceId)?.let { source ->
             database.sourceDao().update(source.copy(enabled = enabled))
         }
     }
 
-    suspend fun updateSourceSchedule(sourceId: String, scheduleMinutes: Int) {
+    suspend fun updateSourceSchedule(sourceId: String, scheduleMinutes: Int) = sourceUpdateMutex.withLock {
         require(scheduleMinutes in 15..7 * 24 * 60) { "Некорректный интервал обновления" }
         database.sourceDao().byId(sourceId)?.let { source ->
             database.sourceDao().update(source.copy(scheduleMinutes = scheduleMinutes))

@@ -15,6 +15,7 @@ object ProfileParser {
     private val supportedSchemes = setOf(
         "vless", "vmess", "ss", "trojan", "hy2", "hysteria2", "tuic", "socks", "http", "https",
     )
+    private val illegalUriAscii = setOf(32, 34, 60, 62, 92, 94, 96, 123, 124, 125)
 
     fun parse(text: String): ParsedImport {
         val trimmed = text.trim()
@@ -175,9 +176,59 @@ object ProfileParser {
         )
     }
 
+    /**
+     * Subscription providers often leave spaces and punctuation unescaped in
+     * remarks. Encode only characters that java.net.URI rejects; existing
+     * percent escapes and all URI delimiters remain untouched.
+     */
+    private fun sanitizeUriForParsing(input: String): String {
+        val result = StringBuilder(input.length)
+        var index = 0
+        var inFragment = false
+        while (index < input.length) {
+            val char = input[index]
+            when {
+                char == '#' && !inFragment -> {
+                    result.append(char)
+                    inFragment = true
+                    index++
+                }
+                char == '%' && index + 2 < input.length &&
+                    isHexDigit(input[index + 1]) && isHexDigit(input[index + 2]) -> {
+                    result.append(input.substring(index, index + 3))
+                    index += 3
+                }
+                char == '%' || char == '#' && inFragment || char.code in illegalUriAscii ||
+                    char.code < 0x20 || char.code == 0x7f ||
+                    inFragment && (char == '[' || char == ']') -> {
+                    appendPercentEncoded(result, char)
+                    index++
+                }
+                else -> {
+                    result.append(char)
+                    index++
+                }
+            }
+        }
+        return result.toString()
+    }
+
+    private fun isHexDigit(char: Char): Boolean =
+        char in '0'..'9' || char in 'a'..'f' || char in 'A'..'F'
+
+    private fun appendPercentEncoded(result: StringBuilder, char: Char) {
+        val hex = "0123456789ABCDEF"
+        char.toString().toByteArray(Charsets.UTF_8).forEach { byte ->
+            val value = byte.toInt() and 0xff
+            result.append('%')
+            result.append(hex[value ushr 4])
+            result.append(hex[value and 0x0f])
+        }
+    }
+
     private fun parseUri(input: String): ParsedProfile {
         val uri = try {
-            URI(input)
+            URI(sanitizeUriForParsing(input))
         } catch (_: URISyntaxException) {
             throw ProfileFormatException("Некорректный URI")
         }
@@ -196,7 +247,7 @@ object ProfileParser {
         val port = requirePort(if (parsedAddress.second > 0) parsedAddress.second else defaultPort(scheme))
         val userInfo = uri.rawUserInfo?.let(::percentDecode) ?: ""
         val params = queryParameters(uri.rawQuery)
-        val name = uri.fragment?.let(::percentDecode)?.takeIf { it.isNotBlank() }
+        val name = uri.rawFragment?.let(::percentDecode)?.takeIf { it.isNotBlank() }
             ?: params["remarks"] ?: params["name"] ?: "$host:$port"
         val outbound = when (scheme) {
             "vless" -> vlessOutbound(host, port, userInfo, params)
