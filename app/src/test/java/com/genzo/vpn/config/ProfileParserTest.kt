@@ -20,6 +20,16 @@ class ProfileParserTest {
     }
 
     @Test
+    fun realityVlessGetsUtlsEvenWithoutFingerprintParameter() {
+        val profile = ProfileParser.parseRequired(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=reality&sni=example.com&pbk=AAAA&sid=ab&type=tcp#R",
+        ).single()
+        val text = profile.outbound.toString()
+        assertTrue(text.contains("\"utls\":{\"enabled\":true,\"fingerprint\":\"chrome\"}"))
+        assertTrue(text.contains("\"reality\":{\"enabled\":true"))
+    }
+
+    @Test
     fun parsesVmessBase64Json() {
         val json = """{"v":"2","ps":"VM","add":"vmess.example.com","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"0","scy":"auto","net":"ws","host":"cdn.example.com","path":"/ws","tls":"tls"}"""
         val encoded = Base64.getEncoder().encodeToString(json.toByteArray())

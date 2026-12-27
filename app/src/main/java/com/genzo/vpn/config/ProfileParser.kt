@@ -444,16 +444,22 @@ object ProfileParser {
         fingerprint: String? = null,
         realityPublicKey: String? = null,
         realityShortId: String? = null,
-    ): JsonObject = jsonObjectOf(
-        "enabled" to enabled,
-        "server_name" to serverName,
-        "insecure" to insecure,
-        "alpn" to alpn.takeIf { it.isNotEmpty() },
-        "utls" to if (!fingerprint.isNullOrBlank()) jsonObjectOf("enabled" to true, "fingerprint" to fingerprint) else null,
-        "reality" to if (!realityPublicKey.isNullOrBlank() && !realityShortId.isNullOrBlank()) {
-            jsonObjectOf("enabled" to true, "public_key" to realityPublicKey, "short_id" to realityShortId)
-        } else null,
-    )
+    ): JsonObject {
+        // sing-box requires uTLS for REALITY clients. Without an explicit fp parameter, use "chrome",
+        // the usual default in shared links.
+        val realityEnabled = !realityPublicKey.isNullOrBlank()
+        val utlsFingerprint = fingerprint?.takeIf { it.isNotBlank() } ?: if (realityEnabled) "chrome" else null
+        return jsonObjectOf(
+            "enabled" to enabled,
+            "server_name" to serverName,
+            "insecure" to insecure,
+            "alpn" to alpn.takeIf { it.isNotEmpty() },
+            "utls" to utlsFingerprint?.let { jsonObjectOf("enabled" to true, "fingerprint" to it) },
+            "reality" to if (realityEnabled) {
+                jsonObjectOf("enabled" to true, "public_key" to realityPublicKey, "short_id" to (realityShortId ?: ""))
+            } else null,
+        )
+    }
 
     private fun transportFromParams(params: Map<String, String>): JsonObject? {
         val network = params["type"] ?: params["net"] ?: return null
