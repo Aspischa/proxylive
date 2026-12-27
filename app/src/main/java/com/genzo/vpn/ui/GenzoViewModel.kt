@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
 
 class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = GenzoRepository.get(application)
@@ -42,6 +43,9 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
+    private val activeSourceUpdates = AtomicInteger(0)
+    private val _sourceUpdateRunning = MutableStateFlow(false)
+    val sourceUpdateRunning = _sourceUpdateRunning.asStateFlow()
     private val _vpnPermissionIntent = MutableStateFlow<Intent?>(null)
     val vpnPermissionIntent = _vpnPermissionIntent.asStateFlow()
     private var selectedProfileId: String? = null
@@ -72,18 +76,18 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         _message.value = "Источник добавлен: $id"
     }
 
-    fun updateSource(id: String) = launchAction {
+    fun updateSource(id: String) = launchSourceUpdate {
         val result = repository.updateSource(id)
         _message.value = if (result.success) "Обновлено профилей: ${result.profileCount}" else result.error
     }
 
-    fun updateAllSources() = launchAction {
+    fun updateAllSources() = launchSourceUpdate {
         val results = repository.updateAllSources()
         val failed = results.count { !it.success }
         _message.value = "Обновлено источников: ${results.size - failed}; ошибок: $failed. Рабочие snapshots сохранены."
     }
 
-    fun downloadGithub(url: String) = launchAction {
+    fun downloadGithub(url: String) = launchSourceUpdate {
         val result = repository.downloadGithub(url)
         _message.value = if (result.success) {
             "GitHub: импортировано профилей: ${result.profileCount}"
@@ -92,7 +96,7 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateGithubSources() = launchAction {
+    fun updateGithubSources() = launchSourceUpdate {
         val results = sources.value.filter { it.type == SourceTypes.GITHUB_REPO }
             .map { repository.updateSource(it.id) }
         val failed = results.count { !it.success }
@@ -112,9 +116,13 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         repository.updateSourceSchedule(id, minutes)
     }
 
-    fun startLatencyTest(profileId: String? = null) = launchAction {
-        val all = repository.profiles.first()
-        latencyChecker.start(if (profileId == null) all else all.filter { it.id == profileId })
+    fun pingAllServers() = launchAction {
+        latencyChecker.start(repository.profiles.first())
+    }
+
+    fun startLatencyTest(profileId: String) = launchAction {
+        val profiles = repository.profiles.first().filter { it.id == profileId }
+        latencyChecker.start(profiles)
     }
 
     fun cancelLatencyTest() = latencyChecker.cancel()
@@ -234,7 +242,7 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        launchAction {
+        launchSourceUpdate {
             val result = repository.ensureExampleGithubSource()
             if (result != null) {
                 _message.value = if (result.success) {
@@ -243,6 +251,16 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
                     "GitHub: источник добавлен, но импорт не выполнен: ${result.error}"
                 }
             }
+        }
+    }
+
+    private fun launchSourceUpdate(block: suspend () -> Unit) = launchAction {
+        activeSourceUpdates.incrementAndGet()
+        _sourceUpdateRunning.value = true
+        try {
+            block()
+        } finally {
+            if (activeSourceUpdates.decrementAndGet() == 0) _sourceUpdateRunning.value = false
         }
     }
 

@@ -52,9 +52,10 @@ class LatencyChecker(
     private val _progress = MutableStateFlow(LatencyProgress())
     val progress = _progress.asStateFlow()
     private var job: Job? = null
-    private var activeCall: Call? = null
+    @Volatile private var activeCall: Call? = null
     private var currentProfileId: String? = null
 
+    @Synchronized
     fun start(profiles: List<ProfileEntity>) {
         if (job?.isActive == true) return
         if (core.state.value.mode == CoreMode.VPN && core.state.value.status == CoreStatus.CONNECTED) {
@@ -67,6 +68,7 @@ class LatencyChecker(
         }
         job = scope.launch(Dispatchers.IO) {
             var completed = 0
+            var failed = 0
             try {
                 val settings = repository.settings()
                 validateLatencyUrl(settings.latencyUrl)
@@ -80,15 +82,32 @@ class LatencyChecker(
                         completed = completed,
                         message = "Тестирование ${entity.name}",
                     )
-                    repository.saveLatencyResult(entity.id, null, "TESTING")
-                    core.startProxy(entity.id)
-                    val port = core.awaitReady(entity.id)
-                    val result = measure(settings.latencyUrl, settings.latencyTimeoutMs, port)
-                    repository.saveLatencyResult(entity.id, result.latencyMs, result.status, result.error)
+                    try {
+                        repository.saveLatencyResult(entity.id, null, "TESTING")
+                        core.startProxy(entity.id)
+                        val port = core.awaitReady(entity.id)
+                        val result = measure(settings.latencyUrl, settings.latencyTimeoutMs, port)
+                        repository.saveLatencyResult(entity.id, result.latencyMs, result.status, result.error)
+                        if (result.status != "SUCCESS") failed++
+                    } catch (cancellation: CancellationException) {
+                        throw cancellation
+                    } catch (error: Exception) {
+                        failed++
+                        val message = sanitizeCoreError(error)
+                        runCatching { repository.saveLatencyResult(entity.id, null, "FAILED", message) }
+                    } finally {
+                        activeCall = null
+                    }
                     completed++
-                    _progress.value = _progress.value.copy(completed = completed, message = "Завершено: ${entity.name}")
+                    _progress.value = _progress.value.copy(
+                        completed = completed,
+                        message = "Завершено: ${entity.name}",
+                    )
                 }
-                _progress.value = _progress.value.copy(running = false, message = "Проверка завершена: $completed из ${profiles.size}")
+                _progress.value = _progress.value.copy(
+                    running = false,
+                    message = "Проверка завершена: $completed из ${profiles.size}; ошибок: $failed",
+                )
                 if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
             } catch (cancellation: CancellationException) {
                 currentProfileId?.let { repository.saveLatencyResult(it, null, "CANCELLED") }
