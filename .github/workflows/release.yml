@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       version_label:
-        description: Genzo version label (the requested v1/v2/v3 mapping)
+        description: Genzo version label (the requested v1/v2/v3/v4 mapping)
         required: true
         type: choice
-        options: [v1, v2, v3]
+        options: [v1, v2, v3, v4]
       version_code:
         description: monotonically increasing Android versionCode
         required: true
