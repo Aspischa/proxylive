@@ -113,6 +113,31 @@ class GenzoRepository private constructor(context: Context) {
         return updateSource(sourceId)
     }
 
+    /**
+     * Adds the user-supplied example once. The preference prevents a deleted
+     * source from being recreated on every application start.
+     */
+    suspend fun ensureExampleGithubSource(): SourceUpdateResult? {
+        val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val existing = database.sourceDao().observe().first().firstOrNull {
+            it.type == SourceTypes.GITHUB_REPO && it.url == EXAMPLE_GITHUB_URL
+        }
+        if (existing != null) {
+            preferences.edit().putBoolean(EXAMPLE_SOURCE_ADDED, true).apply()
+            return null
+        }
+        if (preferences.getBoolean(EXAMPLE_SOURCE_ADDED, false)) return null
+
+        val sourceId = addSource(
+            name = "GitHub: igareck/vpn-configs-for-russia",
+            type = SourceTypes.GITHUB_REPO,
+            url = EXAMPLE_GITHUB_URL,
+            scheduleMinutes = 60,
+        )
+        preferences.edit().putBoolean(EXAMPLE_SOURCE_ADDED, true).apply()
+        return updateSource(sourceId)
+    }
+
     suspend fun updateSource(sourceId: String): SourceUpdateResult {
         val source = database.sourceDao().byId(sourceId)
             ?: return SourceUpdateResult(sourceId, "Источник", false, error = "Источник не найден")
@@ -448,6 +473,10 @@ class GenzoRepository private constructor(context: Context) {
         .take(240)
 
     companion object {
+        const val EXAMPLE_GITHUB_URL = "https://github.com/igareck/vpn-configs-for-russia"
+        private const val PREFERENCES_NAME = "genzo_internal"
+        private const val EXAMPLE_SOURCE_ADDED = "example_github_source_added"
+
         @Volatile
         private var instance: GenzoRepository? = null
 

@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
@@ -33,7 +34,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.genzo.vpn.ui.screens.AppsScreen
 import com.genzo.vpn.ui.screens.GithubDownloadScreen
 import com.genzo.vpn.ui.screens.HomeScreen
-import com.genzo.vpn.ui.screens.RoutingScreen
 import com.genzo.vpn.ui.screens.ServersScreen
 import com.genzo.vpn.ui.screens.SettingsScreen
 import com.genzo.vpn.ui.screens.SourcesScreen
@@ -67,15 +67,18 @@ fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
+                ScrollableTabRow(
+                    selectedTabIndex = tab,
+                    edgePadding = 0.dp,
+                    modifier = Modifier.navigationBarsPadding(),
+                ) {
                     val items = listOf(
                         Triple("Главная", Icons.Filled.Home, 0),
                         Triple("Серверы", Icons.Filled.Dns, 1),
                         Triple("Источники", Icons.Filled.CloudDownload, 2),
                         Triple("Скачать из GitHub", Icons.Filled.CloudDownload, 3),
-                        Triple("Маршрутизация", Icons.Filled.Dns, 4),
-                        Triple("Приложения", Icons.Filled.Apps, 5),
-                        Triple("Настройки", Icons.Filled.Settings, 6),
+                        Triple("Приложения", Icons.Filled.Apps, 4),
+                        Triple("Настройки", Icons.Filled.Settings, 5),
                     )
                     items.forEach { (label, icon, index) ->
                         Tab(
@@ -94,8 +97,7 @@ fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
                     1 -> ServersScreen(viewModel)
                     2 -> SourcesScreen(viewModel)
                     3 -> GithubDownloadScreen(viewModel)
-                    4 -> RoutingScreen(viewModel)
-                    5 -> AppsScreen(viewModel)
+                    4 -> AppsScreen(viewModel)
                     else -> SettingsScreen(viewModel)
                 }
             }

@@ -3,10 +3,10 @@ package com.genzo.vpn.ui.screens
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -81,12 +81,11 @@ fun SettingsScreen(viewModel: GenzoViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { backgroundPicker.launch(arrayOf("image/*")) }) {
                     Text("Выбрать фон")
                 }
                 if (settings.backgroundImageUri.isNotBlank()) {
-                    Spacer(Modifier.width(8.dp))
                     TextButton(onClick = { viewModel.setBackgroundImage(null) }) {
                         Text("Убрать фон")
                     }
@@ -94,19 +93,14 @@ fun SettingsScreen(viewModel: GenzoViewModel) {
             }
             Text("Изображение выбрано на устройстве; данные не загружаются на сервер.")
         }
-        Text(
-            "Маршрутизация: откройте вкладку «Маршрутизация» внизу экрана.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         GenzoCard("DNS") {
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("SYSTEM" to "Системный", "CUSTOM" to "Пользовательский").forEach { (id, label) ->
                     FilterChip(
                         selected = settings.dnsMode == id,
                         onClick = { viewModel.updateSettings { current -> current.copy(dnsMode = id) } },
                         label = { Text(label) },
                     )
-                    Spacer(Modifier.width(4.dp))
                 }
             }
             if (settings.dnsMode == "CUSTOM") {
@@ -121,14 +115,13 @@ fun SettingsScreen(viewModel: GenzoViewModel) {
             Text("Системный DNS не отправляет запросы стороннему DNS-провайдеру.")
         }
         GenzoCard("Маршрут по умолчанию") {
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("proxy" to "Через прокси", "direct" to "Напрямую").forEach { (id, label) ->
                     FilterChip(
                         selected = settings.defaultOutbound == id,
                         onClick = { viewModel.updateSettings { current -> current.copy(defaultOutbound = id) } },
                         label = { Text(label) },
                     )
-                    Spacer(Modifier.width(4.dp))
                 }
             }
         }
@@ -152,12 +145,11 @@ fun SettingsScreen(viewModel: GenzoViewModel) {
                 visualTransformation = PasswordVisualTransformation(),
             )
             Spacer(Modifier.height(8.dp))
-            Row {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = { exportBackup.launch("genzo-backup.genzo") },
                     enabled = backupPassword.length >= 8,
                 ) { Text("Экспорт") }
-                Spacer(Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = { importBackup.launch(arrayOf("*/*")) },
                     enabled = backupPassword.length >= 8,

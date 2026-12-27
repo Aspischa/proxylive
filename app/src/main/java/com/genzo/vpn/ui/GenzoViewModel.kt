@@ -15,6 +15,7 @@ import com.genzo.vpn.data.SourceTypes
 import com.genzo.vpn.data.exportBackup
 import com.genzo.vpn.data.importBackup
 import com.genzo.vpn.latency.LatencyChecker
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 
 class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = GenzoRepository.get(application)
@@ -152,13 +154,16 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshApps() = launchAction {
-        val manager = getApplication<Application>().packageManager
-        val installed = manager.getInstalledApplications(PackageManager.GET_META_DATA).map { info ->
-            AppPermissionEntity(
-                packageName = info.packageName,
-                label = info.loadLabel(manager).toString(),
-                selected = repository.apps.first().firstOrNull { it.packageName == info.packageName }?.selected == true,
-            )
+        val selectedPackages = repository.apps.first().filter { it.selected }.map { it.packageName }.toSet()
+        val installed = withContext(Dispatchers.IO) {
+            val manager = getApplication<Application>().packageManager
+            manager.getInstalledApplications(PackageManager.GET_META_DATA).map { info ->
+                AppPermissionEntity(
+                    packageName = info.packageName,
+                    label = info.loadLabel(manager).toString(),
+                    selected = info.packageName in selectedPackages,
+                )
+            }
         }
         repository.saveInstalledApps(installed)
         _message.value = "Найдено приложений: ${installed.size}"
@@ -225,6 +230,19 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         } ?: error("Не удалось прочитать копию")
         val result = repository.importBackup(text, password)
         _message.value = "Копия импортирована; профилей: ${result.count}"
+    }
+
+    init {
+        launchAction {
+            val result = repository.ensureExampleGithubSource()
+            if (result != null) {
+                _message.value = if (result.success) {
+                    "GitHub: добавлен источник; импортировано профилей: ${result.profileCount}"
+                } else {
+                    "GitHub: источник добавлен, но импорт не выполнен: ${result.error}"
+                }
+            }
+        }
     }
 
     private fun launchAction(block: suspend () -> Unit) = viewModelScope.launch {

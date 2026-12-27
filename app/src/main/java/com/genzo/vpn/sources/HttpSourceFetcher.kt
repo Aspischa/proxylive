@@ -65,17 +65,54 @@ class HttpSourceFetcher {
             val size = (obj["size"] as? JsonPrimitive)?.content?.toLongOrNull() ?: 0L
             path.takeIf { isTextPath(it) && size in 1..MAX_FILE_BYTES }
         }.distinct()
-        if (paths.isEmpty()) {
-            throw SourceFetchException("В репозитории не найдено поддерживаемых текстовых файлов")
-        }
-        if (paths.size > MAX_REPO_FILES) {
+        val selectedPaths = selectRepositoryPaths(paths)
+        if (selectedPaths.isEmpty()) {
             throw SourceFetchException(
-                "В репозитории более $MAX_REPO_FILES текстовых файлов; укажите конкретный файл",
+                "В репозитории не найдено поддерживаемых конфигураций; укажите конкретный файл",
             )
         }
-        return paths.map { path ->
+        return selectedPaths.map { path ->
             FetchedDocument(path, fetchText(target.rawUrl(path)).text)
         }
+    }
+
+    /**
+     * Large public repositories often contain dozens of exports and routing
+     * lists. Prefer root proxy lists, then likely proxy files, rather than
+     * failing or downloading unrelated formats indiscriminately.
+     */
+    private fun selectRepositoryPaths(paths: List<String>): List<String> {
+        val candidates = paths.filterNot(::isRoutingListPath)
+        if (candidates.size <= MAX_REPO_FILES) return candidates
+
+        val rootProxy = candidates.filter { !it.contains('/') && isProxyConfigName(it) }
+        val nestedProxy = candidates.filter { it.contains('/') && isProxyConfigName(it) }
+        val rootAny = candidates.filter { !it.contains('/') }
+        val selected = when {
+            rootProxy.isNotEmpty() -> rootProxy
+            nestedProxy.isNotEmpty() -> nestedProxy
+            else -> rootAny
+        }
+        return selected.distinct().take(MAX_REPO_FILES)
+    }
+
+    private fun isRoutingListPath(path: String): Boolean {
+        val value = path.lowercase()
+        return value.contains("cidr") || value.contains("sni") ||
+            value.contains("routing") || value.contains("route")
+    }
+
+    private fun isProxyConfigName(path: String): Boolean {
+        val name = path.substringAfterLast('/').lowercase()
+        val markers = listOf(
+            "vless", "vmess", "shadow", "trojan", "hysteria", "hy2",
+            "tuic", "socks", "proxy", "config", "subscription",
+        )
+        if (markers.any { name.contains(it) }) return true
+        return name.contains("ss") && (
+            name.startsWith("ss") || name.contains("_ss") ||
+                name.contains("-ss") || name.contains("+ss")
+            )
     }
 
     private fun fetchText(url: String): FetchedSource {

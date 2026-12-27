@@ -25,7 +25,8 @@ import java.util.Locale
 @Composable
 fun GenzoScreen(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().padding(16.dp).padding(bottom = 24.dp)
+            .verticalScroll(rememberScrollState()),
     ) {
         content()
     }
