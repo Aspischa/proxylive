@@ -6,7 +6,7 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52090446279` успешно выполнил:
+CI run `52104930131` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
@@ -15,8 +15,8 @@ CI run `52090446279` успешно выполнил:
 
 Device VPN tunnel, реальные protocol connections, latency через сервер, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
-(tag `v5`, `versionCode=5`) опубликован из CI run `52090446279`; релизы `v1`, `v2`, `v3` и `v4` сохранены.
-Текущие изменения опубликованы в релизе `v5`; signed APK также доступен как artifact
+(tag `v6`, `versionCode=6`) опубликован из CI run `52104930131`; релизы `v1`, `v2`, `v3`, `v4` и `v5` сохранены.
+Текущие изменения опубликованы в релизе `v6`; signed APK также доступен как artifact
 `genzo-release-apk` из этого CI run.
 
 ## Состав исходников
@@ -63,15 +63,26 @@ artifact is a GitHub Release by itself.
 
 Signing uses `signing/genzo-release.p12` and `signing/genzo-release.properties`. These files are
 intentionally committed at the user's request; the repository is public, so the key and its
-properties must be treated as public. The **Genzo** GitHub Release (tag `v5`) was published from
-CI run `52090446279` with the signed APK attached; the previous `v1`, `v2`, `v3` and `v4` releases remain available.
+properties must be treated as public. The **Genzo** GitHub Release (tag `v6`) was published from
+CI run `52104930131` with the signed APK attached; the previous `v1`, `v2`, `v3`, `v4` and `v5` releases remain available.
 The release workflow (`.github/workflows/release.yml`) uses these files and does not require
-GitHub Actions secrets. It accepts `v1`, `v2`, `v3`, `v4` or `v5` as a separate version label and a positive
+GitHub Actions secrets. It accepts `v1`, `v2`, `v3`, `v4`, `v5` or `v6` as a separate version label and a positive
 `versionCode`. CI also supports manual `publish_release` dispatch, which builds the requested
 Android version and publishes the verified signed APK under the release title **Genzo**.
 The v1/v2/v3 APK signature schemes are all enabled independently of that label. A real VPN tunnel,
 protocol connectivity and on-device behavior must be validated before calling the corresponding
 features complete.
+
+## Исправления sing-box и источников (в релизе v6)
+
+- Конфигурация sing-box 1.14 использует современные TUN, DNS и route-action поля вместо
+  deprecated special outbounds; это устраняет известную ошибку `decode config` при генерации.
+- Parser явно обрабатывает raw/TCP и gRPC, а неподдерживаемые `xhttp` и неизвестные транспорты
+  отклоняются без молчаливой подмены протокола.
+- Добавлена загрузка публичных subscription-источников, опубликованных oweng; существующий
+  `igareck` source сохранён. Неполные строки импорта пропускаются с предупреждением.
+- Device VPN tunnel, real protocol connections, latency, routing и установка APK всё ещё требуют
+  проверки на Android hardware/emulator.
 
 ## Изменения источника и интерфейса (в релизе v4)
 
