@@ -6,18 +6,18 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52079545460` успешно выполнил:
+CI run `52081400187` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
 - `assembleDebug` и `assembleRelease`;
-- проверку APK Signature Schemes v1, v2 и v3 и upload signed/debug artifacts.
+- проверку APK Signature Schemes v1, v2 и v3, versionName/versionCode и upload signed/debug artifacts.
 
 Device VPN tunnel, реальные protocol connections, latency через сервер, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
-(tag `v2`, `versionCode=2`) опубликован из CI run `52034654930`; предыдущий релиз `v1` сохранён.
-Текущие изменения доступны в artifact `genzo-release-apk` из CI run `52079545460`, но пока
-не опубликованы в GitHub Release.
+(tag `v3`, `versionCode=3`) опубликован из CI run `52081400187`; релизы `v1` и `v2` сохранены.
+Текущие изменения опубликованы в релизе `v3`; signed APK также доступен как artifact
+`genzo-release-apk` из этого CI run.
 
 ## Состав исходников
 
@@ -63,8 +63,8 @@ artifact is a GitHub Release by itself.
 
 Signing uses `signing/genzo-release.p12` and `signing/genzo-release.properties`. These files are
 intentionally committed at the user's request; the repository is public, so the key and its
-properties must be treated as public. The **Genzo** GitHub Release (tag `v2`) was published from
-CI run `52034654930` with the signed APK attached; the previous `v1` release remains available.
+properties must be treated as public. The **Genzo** GitHub Release (tag `v3`) was published from
+CI run `52081400187` with the signed APK attached; the previous `v1` and `v2` releases remain available.
 The release workflow (`.github/workflows/release.yml`) uses these files and does not require
 GitHub Actions secrets. It accepts `v1`, `v2` or `v3` as a separate version label and a positive
 `versionCode`. CI also supports manual `publish_release` dispatch, which builds the requested
@@ -73,7 +73,7 @@ The v1/v2/v3 APK signature schemes are all enabled independently of that label. 
 protocol connectivity and on-device behavior must be validated before calling the corresponding
 features complete.
 
-## Текущие изменения источника и интерфейса (еще не в релизе)
+## Изменения источника и интерфейса (в релизе v3)
 
 - Добавлен `https://github.com/igareck/vpn-configs-for-russia` один раз как включённый GitHub-источник
   с интервалом 60 минут. Существующие WorkManager обновления по расписанию, при запуске и вручную
