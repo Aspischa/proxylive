@@ -6,22 +6,23 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52034654930` успешно выполнил:
+CI run `52078828419` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
 - `assembleDebug` и `assembleRelease`;
 - проверку APK Signature Schemes v1, v2 и v3 и upload signed/debug artifacts.
 
-Device VPN tunnel, реальные protocol connections, latency through a server, per-app routing и
+Device VPN tunnel, реальные protocol connections, latency через сервер, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
-(tag `v2`, `versionCode=2`) опубликован из CI run `52034654930`; в нём signed APK с вкладками
-GitHub, маршрутизацией и пользовательским фоном. Предыдущий релиз `v1` сохранён.
+(tag `v2`, `versionCode=2`) опубликован из CI run `52034654930`; предыдущий релиз `v1` сохранён.
+Текущие изменения доступны в artifact `genzo-release-apk` из CI run `52078828419`, но пока
+не опубликованы в GitHub Release.
 
 ## Состав исходников
 
-- Russian dark Material 3 UI с прокручиваемой нижней навигацией: исходные пять вкладок плюс
-  «Скачать из GitHub» и «Маршрутизация».
+- Russian dark Material 3 UI с прокручиваемой нижней навигацией: Главная, Серверы, Источники,
+  «Скачать из GitHub», Приложения и Настройки.
 - GitHub downloader accepts public repository, blob and RAW URLs, downloads independent text
   documents and imports supported profiles without executing repository code.
 - Room для profiles, source snapshots, routing lists/rules, app permissions, settings и latency results.
@@ -71,3 +72,18 @@ Android version and publishes the verified signed APK under the release title **
 The v1/v2/v3 APK signature schemes are all enabled independently of that label. A real VPN tunnel,
 protocol connectivity and on-device behavior must be validated before calling the corresponding
 features complete.
+
+## Текущие изменения источника и интерфейса (еще не в релизе)
+
+- Добавлен `https://github.com/igareck/vpn-configs-for-russia` один раз как включённый GitHub-источник
+  с интервалом 60 минут. Существующие WorkManager обновления по расписанию, при запуске и вручную
+  могут его обновлять. Из большого репозитория выбираются поддерживаемые файлы конфигураций;
+  routing-списки не импортируются.
+- Убраны экран и вкладка «Маршрутизация» только из интерфейса. Сохранённые Room-правила и backend
+  functionality остались без изменений.
+- **Приложения** используют LazyColumn, поиск по названию/package name, иконки PackageManager
+  и сортировку выбранных приложений сверху.
+- В нижнюю навигацию добавлен inset жестов, снизу контента — 24 dp. Кнопки получили явные отступы
+  без изменения порядка вкладок.
+- Device VPN, подключение по протоколам, маршрутизация, установка APK и работа GitHub/фона
+  на устройстве остаются непроверенными.

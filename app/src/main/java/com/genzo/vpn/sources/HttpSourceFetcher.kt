@@ -81,7 +81,7 @@ class HttpSourceFetcher {
      * lists. Prefer root proxy lists, then likely proxy files, rather than
      * failing or downloading unrelated formats indiscriminately.
      */
-    private fun selectRepositoryPaths(paths: List<String>): List<String> {
+    internal fun selectRepositoryPaths(paths: List<String>): List<String> {
         val candidates = paths.filterNot(::isRoutingListPath)
         if (candidates.size <= MAX_REPO_FILES) return candidates
 
@@ -91,15 +91,20 @@ class HttpSourceFetcher {
         val selected = when {
             rootProxy.isNotEmpty() -> rootProxy
             nestedProxy.isNotEmpty() -> nestedProxy
-            else -> rootAny
+            rootAny.isNotEmpty() -> rootAny
+            else -> candidates
         }
         return selected.distinct().take(MAX_REPO_FILES)
     }
 
-    private fun isRoutingListPath(path: String): Boolean {
+    internal fun isRoutingListPath(path: String): Boolean {
         val value = path.lowercase()
-        return value.contains("cidr") || value.contains("sni") ||
-            value.contains("routing") || value.contains("route")
+        val routingMarkers = listOf(
+            "cidr", "sni", "routing", "route", "whitelist", "white-list",
+            "white_list", "blacklist", "black-list", "black_list", "domains",
+            "ip-list", "ip_list", "filter",
+        )
+        return routingMarkers.any { value.contains(it) }
     }
 
     private fun isProxyConfigName(path: String): Boolean {

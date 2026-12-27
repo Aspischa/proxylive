@@ -1,11 +1,11 @@
 package com.genzo.vpn.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -47,17 +47,15 @@ fun ServersScreen(viewModel: GenzoViewModel) {
     }
     GenzoScreen {
         Text("Серверы", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { dialog = ServerDialog.MANUAL }) { Text("Вручную") }
-            Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = { dialog = ServerDialog.TEXT }) { Text("Текст") }
         }
         Spacer(Modifier.height(8.dp))
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { viewModel.startLatencyTest() }, enabled = profiles.isNotEmpty() && !progress.running) {
                 Text("Проверить все")
             }
-            Spacer(Modifier.width(8.dp))
             if (progress.running) {
                 OutlinedButton(onClick = { viewModel.cancelLatencyTest() }) { Text("Отменить") }
             } else {
@@ -76,14 +74,13 @@ fun ServersScreen(viewModel: GenzoViewModel) {
                 Text("${progress.completed}/${progress.total}  ${progress.message}")
             }
         }
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("NAME" to "Имя", "LATENCY" to "Delay", "STATUS" to "Статус").forEach { (id, label) ->
                 FilterChip(
                     selected = sortMode == id,
                     onClick = { sortMode = id },
                     label = { Text(label) },
                 )
-                Spacer(Modifier.width(4.dp))
             }
         }
         sorted.forEach { profile ->
@@ -105,7 +102,7 @@ fun ServersScreen(viewModel: GenzoViewModel) {
                     },
                     color = color,
                 )
-                Row {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { viewModel.connect(profile.id) }) { Text("Подключить") }
                     TextButton(onClick = { viewModel.startLatencyTest(profile.id) }, enabled = !progress.running) {
                         Text("Тест")

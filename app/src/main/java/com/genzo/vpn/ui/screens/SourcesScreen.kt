@@ -1,10 +1,10 @@
 package com.genzo.vpn.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -44,9 +44,8 @@ fun SourcesScreen(viewModel: GenzoViewModel) {
     GenzoScreen {
         Text("Источники", style = MaterialTheme.typography.headlineMedium, color = MaterialTheme.colorScheme.primary)
         Text("GitHub репозитории, RAW, подписки и текстовые импорты. Ненадёжные источники помечаются, а не скрываются.")
-        Row {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { dialog = SourceDialog.ADD }) { Text("Добавить") }
-            Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = { dialog = SourceDialog.TEXT }) { Text("Текстовый импорт") }
         }
         Spacer(Modifier.height(8.dp))
@@ -61,7 +60,7 @@ fun SourcesScreen(viewModel: GenzoViewModel) {
                     Text("Включен")
                     Switch(checked = source.enabled, onCheckedChange = { viewModel.setSourceEnabled(source.id, it) })
                 }
-                Row {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { viewModel.updateSource(source.id) }) { Text("Обновить") }
                     TextButton(onClick = { viewModel.deleteSource(source.id) }) { Text("Удалить") }
                 }
@@ -78,14 +77,13 @@ fun SourcesScreen(viewModel: GenzoViewModel) {
                 Column {
                     GenzoTextField(name, { name = it }, "Название")
                     Spacer(Modifier.height(8.dp))
-                    Row {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(
                             SourceTypes.GITHUB_REPO to "GitHub",
                             SourceTypes.RAW to "RAW",
                             SourceTypes.SUBSCRIPTION to "Подписка",
                         ).forEach { (id, label) ->
                             FilterChip(selected = type == id, onClick = { type = id }, label = { Text(label) })
-                            Spacer(Modifier.width(4.dp))
                         }
                     }
                     Spacer(Modifier.height(8.dp))

@@ -1,5 +1,6 @@
 package com.genzo.vpn.ui.screens
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
@@ -72,7 +73,7 @@ fun GithubDownloadScreen(viewModel: GenzoViewModel) {
                 if (source.lastError != null) {
                     Text(source.lastError!!, color = MaterialTheme.colorScheme.error)
                 }
-                Row {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { viewModel.updateSource(source.id) }) { Text("Обновить") }
                     TextButton(onClick = { viewModel.deleteSource(source.id) }) { Text("Удалить") }
                 }
