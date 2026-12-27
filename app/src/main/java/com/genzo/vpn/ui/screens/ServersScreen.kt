@@ -47,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,14 +76,16 @@ fun ServersScreen(viewModel: GenzoViewModel) {
     var sortMenuExpanded by rememberSaveable { mutableStateOf(false) }
     var menuProfileId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    val sorted = when (sortMode) {
-        "LATENCY" -> profiles.sortedWith(
-            compareBy<ProfileEntity> { it.latencyMs ?: Int.MAX_VALUE }.thenBy { it.name.lowercase() },
-        )
-        "STATUS" -> profiles.sortedWith(
-            compareBy<ProfileEntity> { it.latencyStatus }.thenBy { it.name.lowercase() },
-        )
-        else -> profiles.sortedBy { it.name.lowercase() }
+    val sorted = remember(profiles, sortMode) {
+        when (sortMode) {
+            "LATENCY" -> profiles.sortedWith(
+                compareBy<ProfileEntity> { it.latencyMs ?: Int.MAX_VALUE }.thenBy { it.name.lowercase() },
+            )
+            "STATUS" -> profiles.sortedWith(
+                compareBy<ProfileEntity> { it.latencyStatus }.thenBy { it.name.lowercase() },
+            )
+            else -> profiles.sortedBy { it.name.lowercase() }
+        }
     }
     val sourceProfileCount = profiles.count { it.sourceId != null }
     val canUpdateSources = sources.any { it.enabled && it.type != SourceTypes.MANUAL }
