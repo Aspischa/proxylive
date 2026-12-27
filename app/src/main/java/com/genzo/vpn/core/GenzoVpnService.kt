@@ -117,7 +117,7 @@ class GenzoVpnService : VpnService() {
         if (state.status == CoreStatus.ERROR) {
             showNotification("Genzo: ошибка", state.error ?: "Не удалось запустить ядро")
         } else if (tun && state.status == CoreStatus.CONNECTED) {
-            showNotification("Genzo подключён", entity.name)
+            showNotification("Genzo подключён", state.profileName ?: "")
         } else if (!tun && state.status == CoreStatus.PROXY_READY) {
             showNotification("Genzo", "Локальный прокси готов")
         }
