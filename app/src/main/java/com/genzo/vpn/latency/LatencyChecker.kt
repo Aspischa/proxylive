@@ -73,6 +73,7 @@ class LatencyChecker(
                 val settings = repository.settings()
                 validateLatencyUrl(settings.latencyUrl)
                 _progress.value = LatencyProgress(running = true, total = profiles.size, message = "Подготовка прокси…")
+                com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: start count=${profiles.size}")
                 profiles.forEachIndexed { index, entity ->
                     currentProfileId = entity.id
                     _progress.value = _progress.value.copy(
@@ -84,11 +85,20 @@ class LatencyChecker(
                     )
                     try {
                         repository.saveLatencyResult(entity.id, null, "TESTING")
+                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} startProxy")
                         core.startProxy(entity.id)
                         val port = core.awaitReady(entity.id)
+                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} ready")
                         val result = measure(settings.latencyUrl, settings.latencyTimeoutMs, port)
                         repository.saveLatencyResult(entity.id, result.latencyMs, result.status, result.error)
                         if (result.status != "SUCCESS") failed++
+                        // Fully stop the native core before the next profile: restarting a core that is
+                        // still shutting down is the suspected cause of the native abort during ping.
+                        core.disconnect()
+                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} waiting for stop")
+                        val stopped = core.awaitServiceStopped()
+                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} stopped=$stopped")
+                        if (!stopped) error("Ядро не остановилось за отведённое время")
                     } catch (cancellation: CancellationException) {
                         throw cancellation
                     } catch (error: Throwable) {

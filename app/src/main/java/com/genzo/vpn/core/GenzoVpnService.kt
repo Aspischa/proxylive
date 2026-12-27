@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import com.genzo.vpn.MainActivity
 import com.genzo.vpn.R
 import com.genzo.vpn.data.GenzoRepository
+import com.genzo.vpn.diagnostics.Breadcrumbs
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.TunOptions
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +64,7 @@ class GenzoVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        Breadcrumbs.log("service: onCreate")
         activeService = this
         platform = GenzoPlatformInterface(this).apply { vpnService = this@GenzoVpnService }
         controller = GenzoCoreController(this, repository, platform)
@@ -71,6 +73,7 @@ class GenzoVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action
+        Breadcrumbs.log("service: onStartCommand ${action?.substringAfterLast('.')}")
         if (action != ACTION_STOP) showNotification("Genzo", "Запуск сетевого ядра…")
         when (action) {
             ACTION_START_PROXY -> scope.launch {
@@ -90,6 +93,7 @@ class GenzoVpnService : VpnService() {
     }
 
     private suspend fun startCore(profileId: String?, tun: Boolean) {
+        Breadcrumbs.log("service: startCore tun=$tun")
         if (profileId.isNullOrBlank()) {
             showNotification("Genzo", "Выберите профиль")
             return
@@ -129,6 +133,7 @@ class GenzoVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        Breadcrumbs.log("service: onDestroy")
         scope.cancel()
         val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         cleanupScope.launch {

@@ -13,13 +13,15 @@ data class ExitReport(val timestamp: Long?, val text: String)
 
 /**
  * Reads the system's record of abnormal process exits (Java crash, native crash, ANR).
- * Available on Android 11+ (API 30); native traces are included when the system provides them.
- * Only the first bytes of the trace are kept and URIs are redacted before display.
+ * Available on Android 11+ (API 30). The native trace is cleaned of binary bytes and limited in size;
+ * URIs and secrets are redacted before display.
  */
 object ExitDiagnostics {
     private const val PREFS = "genzo_diagnostics"
     private const val KEY_LAST_SEEN = "last_seen_exit_ts"
-    private const val MAX_TRACE_BYTES = 4000
+    private const val MAX_TRACE_BYTES = 200_000
+    private const val MAX_TRACE_CHARS = 60_000
+    private const val SYMBOLS = ".,:;()[]{}<>_-+*/\\=#@!?'\"%&|~^$"
 
     /** Returns the newest abnormal exit that has not been dismissed yet, or null. */
     fun newestUnseenAbnormalExit(context: Context): ExitReport? {
@@ -29,7 +31,7 @@ object ExitDiagnostics {
         val newest = manager.getHistoricalProcessExitReasons(context.packageName, 0, 10)
             .filter { it.timestamp > lastSeen && isAbnormal(it.reason) }
             .maxByOrNull { it.timestamp } ?: return null
-        return ExitReport(newest.timestamp, describe(newest))
+        return ExitReport(newest.timestamp, describe(context, newest))
     }
 
     /** Remembers that the report with [timestamp] has been shown, so it is not displayed again. */
@@ -51,16 +53,21 @@ object ExitDiagnostics {
         else -> "код $reason"
     }
 
-    private fun describe(info: ApplicationExitInfo): String {
+    private fun describe(context: Context, info: ApplicationExitInfo): String {
         val time = SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale.US).format(Date(info.timestamp))
         val description = redact(info.description.orEmpty()).take(300)
         val trace = readTrace(info)
+        val steps = Breadcrumbs.previousSession(context)
         return buildString {
             appendLine("Причина: ${reasonName(info.reason)}")
             appendLine("Время: $time")
             if (description.isNotBlank()) appendLine("Описание: $description")
+            if (steps.isNotBlank()) {
+                appendLine("Последние шаги перед сбоем:")
+                appendLine(steps)
+            }
             if (trace.isNotBlank()) {
-                appendLine("Трассировка (начало):")
+                appendLine("Трассировка:")
                 append(trace)
             }
         }.trim()
@@ -75,9 +82,16 @@ object ExitDiagnostics {
                 if (read < 0) break
                 total += read
             }
-            redact(String(buffer, 0, total, Charsets.UTF_8))
+            redact(printable(String(buffer, 0, total, Charsets.UTF_8))).take(MAX_TRACE_CHARS)
         }
     }.getOrNull().orEmpty()
+
+    /** Drops binary tombstone bytes, keeping letters, digits, whitespace and common symbols. */
+    private fun printable(text: String): String = buildString {
+        for (ch in text) {
+            if (ch == '\n' || ch.isLetterOrDigit() || ch.isWhitespace() || ch in SYMBOLS) append(ch)
+        }
+    }
 
     private fun redact(text: String): String =
         text.replace(Regex("[a-zA-Z][a-zA-Z0-9+.-]*://\\S+"), "[URL скрыт]")

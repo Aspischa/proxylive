@@ -8,6 +8,7 @@ import com.genzo.vpn.config.ParsedProfile
 import com.genzo.vpn.config.SingBoxConfigBuilder
 import com.genzo.vpn.data.GenzoRepository
 import com.genzo.vpn.data.ProfileEntity
+import com.genzo.vpn.diagnostics.Breadcrumbs
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
 import io.nekohasekai.libbox.CommandClientOptions
@@ -81,6 +82,7 @@ class GenzoCoreController(
         platform.vpnService?.killSwitchEnabled = settings.killSwitch
         if (currentTun != tun) closeCore()
         stopping = false
+        Breadcrumbs.log("core: start tun=$tun")
         publish(
             CoreState(
                 status = CoreStatus.STARTING,
@@ -91,6 +93,7 @@ class GenzoCoreController(
             ),
         )
         try {
+            Breadcrumbs.log("core: ensureSetup")
             ensureSetup()
             if (proxyPort == 0) {
                 proxyPort = Libbox.availablePort(20_000)
@@ -103,14 +106,18 @@ class GenzoCoreController(
                 settings = settings,
                 routingGroups = repository.routingGroups(),
             )
+            Breadcrumbs.log("core: checkConfig")
             Libbox.checkConfig(config)
             if (server == null) {
+                Breadcrumbs.log("core: newCommandServer")
                 server = Libbox.newCommandServer(serverHandler, platform).also { it.start() }
             }
             currentTun = tun
+            Breadcrumbs.log("core: startOrReloadService")
             server?.startOrReloadService(config, overrideOptions(settings))
             if (client == null) {
                 val generation = ++clientGeneration
+                Breadcrumbs.log("core: newCommandClient")
                 client = Libbox.newCommandClient(commandClientHandler(generation), commandClientOptions()).also {
                     it.connect()
                 }
@@ -147,6 +154,7 @@ class GenzoCoreController(
     }
 
     suspend fun stop() = mutex.withLock {
+        Breadcrumbs.log("core: stop")
         stopping = true
         closeCore()
         publish(CoreState())

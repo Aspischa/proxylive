@@ -8,6 +8,8 @@ import java.io.File
 class GenzoApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.genzo.vpn.diagnostics.Breadcrumbs.init(this)
+        com.genzo.vpn.diagnostics.Breadcrumbs.log(com.genzo.vpn.diagnostics.Breadcrumbs.SESSION_MARKER)
         installCrashRecorder()
         SourceUpdateWorker.schedule(this)
     }
