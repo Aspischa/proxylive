@@ -277,7 +277,7 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
             block()
         } catch (cancellation: CancellationException) {
             throw cancellation
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             _message.value = safeMessage(error)
         }
     }

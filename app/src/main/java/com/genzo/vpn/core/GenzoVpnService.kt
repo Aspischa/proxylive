@@ -229,11 +229,20 @@ class GenzoVpnService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
+        // FOREGROUND_SERVICE_TYPE_SPECIAL_USE only exists on API 34+. On older Android
+        // versions referencing the constant throws NoSuchFieldError and kills the process
+        // the moment the foreground service starts (e.g. on the first ping). Fall back to
+        // type 0, which the system treats as "no specific type" on those versions.
+        val foregroundType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
         ServiceCompat.startForeground(
             this,
             NOTIFICATION_ID,
             notification,
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+            foregroundType,
         )
     }
 }
