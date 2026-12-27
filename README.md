@@ -6,7 +6,7 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52085934598` успешно выполнил:
+CI run `52090446279` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
@@ -15,8 +15,8 @@ CI run `52085934598` успешно выполнил:
 
 Device VPN tunnel, реальные protocol connections, latency через сервер, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
-(tag `v4`, `versionCode=4`) опубликован из CI run `52085934598`; релизы `v1`, `v2` и `v3` сохранены.
-Текущие изменения опубликованы в релизе `v4`; signed APK также доступен как artifact
+(tag `v5`, `versionCode=5`) опубликован из CI run `52090446279`; релизы `v1`, `v2`, `v3` и `v4` сохранены.
+Текущие изменения опубликованы в релизе `v5`; signed APK также доступен как artifact
 `genzo-release-apk` из этого CI run.
 
 ## Состав исходников
@@ -63,10 +63,10 @@ artifact is a GitHub Release by itself.
 
 Signing uses `signing/genzo-release.p12` and `signing/genzo-release.properties`. These files are
 intentionally committed at the user's request; the repository is public, so the key and its
-properties must be treated as public. The **Genzo** GitHub Release (tag `v4`) was published from
-CI run `52085934598` with the signed APK attached; the previous `v1`, `v2` and `v3` releases remain available.
+properties must be treated as public. The **Genzo** GitHub Release (tag `v5`) was published from
+CI run `52090446279` with the signed APK attached; the previous `v1`, `v2`, `v3` and `v4` releases remain available.
 The release workflow (`.github/workflows/release.yml`) uses these files and does not require
-GitHub Actions secrets. It accepts `v1`, `v2`, `v3` or `v4` as a separate version label and a positive
+GitHub Actions secrets. It accepts `v1`, `v2`, `v3`, `v4` or `v5` as a separate version label and a positive
 `versionCode`. CI also supports manual `publish_release` dispatch, which builds the requested
 Android version and publishes the verified signed APK under the release title **Genzo**.
 The v1/v2/v3 APK signature schemes are all enabled independently of that label. A real VPN tunnel,
@@ -87,6 +87,16 @@ features complete.
   без изменения порядка вкладок.
 - Device VPN, подключение по протоколам, маршрутизация, установка APK и работа GitHub/фона
   на устройстве остаются непроверенными.
+
+## Экран «Серверы» и общий пинг (в релизе v5)
+
+- Экран серверов использует LazyColumn для больших импортированных списков; сортировка кэшируется
+  при обновлениях прогресса, чтобы не пересоздавать весь список.
+- Добавлены карточка источников с реальными счётчиками и индикатором обновления, скруглённые
+  строки серверов, иконки протоколов и меню действий для каждого профиля.
+- Кнопка **«Пинг»** запускает общую проверку задержки всех профилей с прогрессом и отменой.
+  Ошибка одного сервера записывается как неудачный результат, после чего проверка продолжается.
+- Device-проверка нового интерфейса и реальных latency-результатов остаётся необходимой.
 
 ## Исправление зависания и пустого GitHub-импорта (в релизе v4)
 
