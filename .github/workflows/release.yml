@@ -1,0 +1,83 @@
+name: Genzo release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_label:
+        description: Genzo version label (the requested v1/v2/v3/v4/v5/v6/v7/v8/v9/v10/v11/v12 mapping)
+        required: true
+        type: choice
+        options: [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12]
+      version_code:
+        description: monotonically increasing Android versionCode
+        required: true
+        type: string
+        default: '1'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Validate release input
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "versionCode must be a positive integer" >&2
+            exit 1
+          fi
+      - name: Check file signing configuration
+        run: |
+          test -s signing/genzo-release.p12
+          test -s signing/genzo-release.properties
+          python3 - <<'PY'
+          from pathlib import Path
+          properties = {}
+          for line in Path('signing/genzo-release.properties').read_text().splitlines():
+              if line.strip() and not line.lstrip().startswith('#'):
+                  key, separator, value = line.partition('=')
+                  if separator:
+                      properties[key.strip()] = value
+          required = ('storePassword', 'keyAlias', 'keyPassword')
+          missing = [key for key in required if not properties.get(key)]
+          if missing:
+              raise SystemExit('Missing file signing properties: ' + ', '.join(missing))
+          print('File signing configuration is present')
+          PY
+      - name: Fetch and verify pinned libbox
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-libbox.sh
+      - name: Build signed release
+        run: |
+          ./gradlew assembleRelease \
+            -PversionLabel="${{ inputs.version_label }}" \
+            -PversionCode="${{ inputs.version_code }}" \
+            --stacktrace
+      - name: Verify signed APK with v1, v2 and v3
+        run: bash scripts/verify-apk-signatures.sh app/build/outputs/apk/release/app-release.apk
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          if gh release view "${{ inputs.version_label }}" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "${{ inputs.version_label }}" "$APK" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "${{ inputs.version_label }}" "$APK" \
+              --repo "${{ github.repository }}" \
+              --title "Genzo" \
+              --notes "Genzo Android VPN client. Core: sing-box/libbox 1.14.11. Version label: ${{ inputs.version_label }}. Signed APK; device VPN and protocol validation are still required."
+          fi

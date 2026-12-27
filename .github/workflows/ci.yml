@@ -1,0 +1,162 @@
+name: Genzo CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the verified signed APK as the Genzo GitHub Release
+        required: true
+        type: boolean
+        default: false
+      version_label:
+        description: Git tag and Android version label for the release (v1-v12)
+        required: true
+        type: choice
+        options: [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12]
+        default: v1
+      version_code:
+        description: Android versionCode for the published release
+        required: true
+        type: string
+        default: '1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+      - name: Install Android 35
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Fetch and verify pinned libbox
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/fetch-libbox.sh
+      - name: Validate release version
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "versionCode must be a positive integer" >&2
+            exit 1
+          fi
+      - name: Unit tests and APK builds
+        shell: bash
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          VERSION_LABEL: ${{ inputs.version_label }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          set -euo pipefail
+          GRADLE_PROPERTIES=()
+          if [[ "$PUBLISH_RELEASE" == "true" ]]; then
+            GRADLE_PROPERTIES=("-PversionLabel=$VERSION_LABEL" "-PversionCode=$VERSION_CODE")
+          fi
+          ./gradlew "${GRADLE_PROPERTIES[@]}" testDebugUnitTest assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee genzo-build.log
+      - name: Verify signed release APK with v1, v2 and v3
+        if: success()
+        run: bash scripts/verify-apk-signatures.sh app/build/outputs/apk/release/app-release.apk
+      - name: Verify release version metadata
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        env:
+          VERSION_LABEL: ${{ inputs.version_label }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
+          test -n "$AAPT2"
+          BADGING="$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk)"
+          grep -F "versionCode='$VERSION_CODE'" <<<"$BADGING"
+          grep -F "versionName='$VERSION_LABEL'" <<<"$BADGING"
+      - name: Show Gradle diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('genzo-build.log')
+          if not p.exists():
+              print('No Gradle log was produced.')
+          else:
+              lines = p.read_text(errors='replace').splitlines()
+              errors = [line for line in lines if line.startswith('e: ') or line.startswith('error:')]
+              if errors:
+                  for number, line in enumerate(errors[:30], 1):
+                      message = line[:3500].replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                      print(f'::error title=Compiler error {number}::{message}')
+                  if len(errors) > 30:
+                      print(f'::warning title=Additional compiler errors::{len(errors) - 30} errors omitted from annotations; full log is attached')
+              else:
+                  markers = ('What went wrong:', 'Could not ', 'Caused by:', 'FAILURE:', 'Plugin [', 'Execution failed', 'Exception')
+                  indexes = [i for i, line in enumerate(lines) if any(marker in line for marker in markers)]
+                  if indexes:
+                      for number, index in enumerate(indexes[:12], 1):
+                          start = max(0, index - 3)
+                          message = '\n'.join(lines[start:min(len(lines), index + 5)])[:3500]
+                          message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                          print(f'::error title=Gradle cause {number}::{message}')
+                  else:
+                      message = '\n'.join(lines[:100])[:3500]
+                      message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+                      print(f'::error title=Gradle diagnostics::{message}')
+          PY
+      - name: Publish build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: genzo-build-log
+          path: genzo-build.log
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genzo-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: genzo-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+  publish-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: genzo-release-apk
+          path: release-apk
+      - name: Publish Genzo GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_LABEL: ${{ inputs.version_label }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find release-apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          test -s "$APK"
+          NOTES="Genzo Android VPN client. Signed APK with APK Signature Schemes v1, v2 and v3. Version label: ${VERSION_LABEL}. Device VPN and protocol validation are still required."
+          if gh release view "$VERSION_LABEL" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit "$VERSION_LABEL" --repo "${{ github.repository }}" --title "Genzo" --notes "$NOTES"
+            gh release upload "$VERSION_LABEL" "$APK" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$VERSION_LABEL" "$APK" \
+              --repo "${{ github.repository }}" \
+              --target "$GITHUB_SHA" \
+              --title "Genzo" \
+              --notes "$NOTES"
+          fi
