@@ -80,6 +80,22 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         _message.value = "Обновлено источников: ${results.size - failed}; ошибок: $failed. Рабочие snapshots сохранены."
     }
 
+    fun downloadGithub(url: String) = launchAction {
+        val result = repository.downloadGithub(url)
+        _message.value = if (result.success) {
+            "GitHub: импортировано профилей: ${result.profileCount}"
+        } else {
+            "GitHub: ${result.error ?: "обновление не выполнено"}; рабочий snapshot сохранён"
+        }
+    }
+
+    fun updateGithubSources() = launchAction {
+        val results = sources.value.filter { it.type == SourceTypes.GITHUB_REPO }
+            .map { repository.updateSource(it.id) }
+        val failed = results.count { !it.success }
+        _message.value = "GitHub: обновлено ${results.size - failed}; ошибок: $failed."
+    }
+
     fun deleteSource(id: String) = launchAction {
         repository.deleteSource(id)
         _message.value = "Источник и его профили удалены"
@@ -128,6 +144,11 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) = launchAction {
         repository.updateSettings(transform)
         _message.value = "Настройки сохранены"
+    }
+
+    fun setBackgroundImage(uri: String?) = launchAction {
+        repository.updateSettings { it.copy(backgroundImageUri = uri.orEmpty()) }
+        _message.value = if (uri.isNullOrBlank()) "Стандартный фон восстановлен" else "Фон сохранён"
     }
 
     fun refreshApps() = launchAction {
@@ -180,6 +201,14 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
             it.write(text.toByteArray(Charsets.UTF_8))
         } ?: error("Не удалось открыть файл для экспорта")
         _message.value = "Правила экспортированы"
+    }
+
+    fun importRoutingRulesFromUri(uri: android.net.Uri, listId: String) = launchAction {
+        val text = getApplication<Application>().contentResolver.openInputStream(uri)?.use {
+            it.bufferedReader().readText()
+        } ?: error("Не удалось прочитать файл правил")
+        val result = repository.replaceRoutingRules(listId, text)
+        _message.value = "Правил: +${result.added}/−${result.removed}; без изменений: ${result.unchanged}; ошибочных строк: ${result.invalid}"
     }
 
     fun exportBackupToUri(uri: android.net.Uri, password: String) = launchAction {

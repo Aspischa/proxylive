@@ -91,6 +91,7 @@ data class AppSettingsEntity(
     val defaultOutbound: String = "proxy",
     val latencyUrl: String = "https://www.gstatic.com/generate_204",
     val latencyTimeoutMs: Int = 10_000,
+    val backgroundImageUri: String = "",
 )
 
 @Entity(tableName = "latency_results")

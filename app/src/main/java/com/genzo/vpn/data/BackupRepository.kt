@@ -87,6 +87,7 @@ suspend fun GenzoRepository.exportBackup(password: String): String {
                 defaultOutbound = it.defaultOutbound,
                 latencyUrl = it.latencyUrl,
                 latencyTimeoutMs = it.latencyTimeoutMs,
+                backgroundImageUri = it.backgroundImageUri,
             )
         },
     )
@@ -220,6 +221,7 @@ suspend fun GenzoRepository.importBackup(encoded: String, password: String): Imp
                     defaultOutbound = settings.defaultOutbound,
                     latencyUrl = settings.latencyUrl,
                     latencyTimeoutMs = settings.latencyTimeoutMs,
+                    backgroundImageUri = settings.backgroundImageUri,
                 ),
             )
         }

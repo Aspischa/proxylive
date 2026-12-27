@@ -13,24 +13,26 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.genzo.vpn.ui.screens.AppsScreen
+import com.genzo.vpn.ui.screens.GithubDownloadScreen
 import com.genzo.vpn.ui.screens.HomeScreen
+import com.genzo.vpn.ui.screens.RoutingScreen
 import com.genzo.vpn.ui.screens.ServersScreen
 import com.genzo.vpn.ui.screens.SettingsScreen
 import com.genzo.vpn.ui.screens.SourcesScreen
@@ -39,7 +41,8 @@ import com.genzo.vpn.ui.theme.GenzoTheme
 @Composable
 fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
     val settings by viewModel.settings.collectAsState()
-    GenzoTheme(darkMode = settings.darkMode) {
+    val backgroundImage = rememberBackgroundImage(settings.backgroundImageUri)
+    GenzoTheme(darkMode = settings.darkMode, backgroundImage = backgroundImage) {
         var tab by rememberSaveable { androidx.compose.runtime.mutableStateOf(0) }
         val snackbar = remember { SnackbarHostState() }
         val message by viewModel.message.collectAsState()
@@ -60,22 +63,25 @@ fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
             }
         }
         Scaffold(
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
-                NavigationBar {
+                ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
                     val items = listOf(
                         Triple("Главная", Icons.Filled.Home, 0),
                         Triple("Серверы", Icons.Filled.Dns, 1),
                         Triple("Источники", Icons.Filled.CloudDownload, 2),
-                        Triple("Приложения", Icons.Filled.Apps, 3),
-                        Triple("Настройки", Icons.Filled.Settings, 4),
+                        Triple("Скачать из GitHub", Icons.Filled.CloudDownload, 3),
+                        Triple("Маршрутизация", Icons.Filled.Dns, 4),
+                        Triple("Приложения", Icons.Filled.Apps, 5),
+                        Triple("Настройки", Icons.Filled.Settings, 6),
                     )
                     items.forEach { (label, icon, index) ->
-                        NavigationBarItem(
+                        Tab(
                             selected = tab == index,
                             onClick = { tab = index },
                             icon = { Icon(icon, contentDescription = label) },
-                            label = { Text(label) },
+                            text = { Text(label) },
                         )
                     }
                 }
@@ -86,7 +92,9 @@ fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
                     0 -> HomeScreen(viewModel)
                     1 -> ServersScreen(viewModel)
                     2 -> SourcesScreen(viewModel)
-                    3 -> AppsScreen(viewModel)
+                    3 -> GithubDownloadScreen(viewModel)
+                    4 -> RoutingScreen(viewModel)
+                    5 -> AppsScreen(viewModel)
                     else -> SettingsScreen(viewModel)
                 }
             }

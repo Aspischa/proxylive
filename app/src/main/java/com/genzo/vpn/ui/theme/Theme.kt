@@ -1,11 +1,18 @@
 package com.genzo.vpn.ui.theme
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 
 private val Green = Color(0xFF66D98A)
 private val Blue = Color(0xFF82AFFF)
@@ -40,10 +47,31 @@ private val GenzoLight = lightColorScheme(
 )
 
 @Composable
-fun GenzoTheme(darkMode: Boolean = true, content: @Composable () -> Unit) {
+fun GenzoTheme(
+    darkMode: Boolean = true,
+    backgroundImage: ImageBitmap? = null,
+    content: @Composable () -> Unit,
+) {
     MaterialTheme(
         colorScheme = if (darkMode) GenzoDark else GenzoLight,
         typography = Typography(),
-        content = content,
-    )
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (backgroundImage != null) {
+                Image(
+                    bitmap = backgroundImage,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                )
+                // Keep text and controls readable over a user-selected image.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                )
+            }
+            content()
+        }
+    }
 }

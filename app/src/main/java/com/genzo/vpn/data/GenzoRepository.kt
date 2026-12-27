@@ -3,6 +3,7 @@ package com.genzo.vpn.data
 import android.content.Context
 import androidx.room.withTransaction
 import com.genzo.vpn.config.CoreSettings
+import com.genzo.vpn.config.ParsedImport
 import com.genzo.vpn.config.ParsedProfile
 import com.genzo.vpn.config.ProfileFormatException
 import com.genzo.vpn.config.ProfileParser
@@ -12,6 +13,8 @@ import com.genzo.vpn.routing.RoutingAction
 import com.genzo.vpn.routing.RoutingKind
 import com.genzo.vpn.routing.RoutingParser
 import com.genzo.vpn.security.SecureStore
+import com.genzo.vpn.sources.FetchedDocument
+import com.genzo.vpn.sources.GithubUrl
 import com.genzo.vpn.sources.HttpSourceFetcher
 import com.genzo.vpn.sources.SourceFetchException
 import com.genzo.vpn.sources.sourceWarning
@@ -94,6 +97,20 @@ class GenzoRepository private constructor(context: Context) {
         return source.id
     }
 
+    suspend fun downloadGithub(url: String): SourceUpdateResult {
+        val target = GithubUrl.parse(url)
+        val existing = database.sourceDao().observe().first().firstOrNull {
+            it.type == SourceTypes.GITHUB_REPO && it.url == target.url
+        }
+        val sourceId = existing?.id ?: addSource(
+            name = target.displayName,
+            type = SourceTypes.GITHUB_REPO,
+            url = target.url,
+            scheduleMinutes = 60,
+        )
+        return updateSource(sourceId)
+    }
+
     suspend fun updateSource(sourceId: String): SourceUpdateResult {
         val source = database.sourceDao().byId(sourceId)
             ?: return SourceUpdateResult(sourceId, "Источник", false, error = "Источник не найден")
@@ -101,11 +118,16 @@ class GenzoRepository private constructor(context: Context) {
             return SourceUpdateResult(sourceId, source.name, false, error = "Ручной профиль не требует обновления")
         }
         return try {
-            val text = when (source.type) {
-                SourceTypes.TEXT -> secureStore.decrypt(source.encryptedText)
-                else -> fetcher.fetch(HttpSourceFetcher.SourceDescriptor(source.url)).text
+            val text: String
+            val parsed: ParsedImport
+            if (source.type == SourceTypes.TEXT) {
+                text = secureStore.decrypt(source.encryptedText)
+                parsed = ProfileParser.parse(text)
+            } else {
+                val documents = fetcher.fetchDocuments(HttpSourceFetcher.SourceDescriptor(source.url))
+                text = documents.joinToString("\n") { it.text }
+                parsed = parseDocuments(documents)
             }
-            val parsed = ProfileParser.parse(text)
             if (parsed.profiles.isEmpty()) {
                 throw SourceFetchException(parsed.errors.firstOrNull() ?: "Источник не содержит поддерживаемых профилей")
             }
@@ -273,7 +295,25 @@ class GenzoRepository private constructor(context: Context) {
         }
     }
 
-    private suspend fun commitSource(source: SourceEntity, text: String, parsed: com.genzo.vpn.config.ParsedImport): Int {
+    private fun parseDocuments(documents: List<FetchedDocument>): ParsedImport {
+        val profiles = mutableListOf<ParsedProfile>()
+        val errors = mutableListOf<String>()
+        documents.forEach { document ->
+            if (document.text.isBlank()) {
+                errors += "${document.path}: пустой файл"
+                return@forEach
+            }
+            val parsed = ProfileParser.parse(document.text)
+            profiles += parsed.profiles
+            parsed.errors.forEach { errors += "${document.path}: $it" }
+            if (parsed.profiles.isEmpty() && parsed.errors.isEmpty()) {
+                errors += "${document.path}: не содержит поддерживаемых профилей"
+            }
+        }
+        return ParsedImport(profiles, errors)
+    }
+
+    private suspend fun commitSource(source: SourceEntity, text: String, parsed: ParsedImport): Int {
         val now = System.currentTimeMillis()
         val warningParts = mutableListOf<String>()
         sourceWarning(source.url, now)?.let(warningParts::add)
