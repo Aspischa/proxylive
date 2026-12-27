@@ -471,7 +471,7 @@ object ProfileParser {
         path: String?,
         serviceName: String? = null,
     ): JsonObject? = when (network.lowercase()) {
-        "tcp" -> null
+        "tcp", "raw" -> null
         "ws", "websocket" -> jsonObjectOf(
             "type" to "ws",
             "path" to (path ?: "/"),

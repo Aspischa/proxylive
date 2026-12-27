@@ -83,6 +83,15 @@ class ProfileParserTest {
     }
 
     @Test
+    fun mapsRawTransportToSingBoxTcp() {
+        val profile = ProfileParser.parseRequired(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&type=raw#Raw",
+        ).single()
+        assertTrue(!profile.outbound.containsKey("transport"))
+        assertEquals("tcp", profile.outbound["network"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun rejectsXhttpInsteadOfSilentlyUsingTcp() {
         val result = ProfileParser.parse(
             "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&type=xhttp#Xhttp",
