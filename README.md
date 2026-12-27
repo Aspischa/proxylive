@@ -6,7 +6,7 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52078828419` успешно выполнил:
+CI run `52079545460` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
@@ -16,7 +16,7 @@ CI run `52078828419` успешно выполнил:
 Device VPN tunnel, реальные protocol connections, latency через сервер, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
 (tag `v2`, `versionCode=2`) опубликован из CI run `52034654930`; предыдущий релиз `v1` сохранён.
-Текущие изменения доступны в artifact `genzo-release-apk` из CI run `52078828419`, но пока
+Текущие изменения доступны в artifact `genzo-release-apk` из CI run `52079545460`, но пока
 не опубликованы в GitHub Release.
 
 ## Состав исходников
