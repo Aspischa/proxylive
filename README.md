@@ -6,7 +6,7 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52033082506` успешно выполнил:
+CI run `52034654930` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
@@ -15,8 +15,8 @@ CI run `52033082506` успешно выполнил:
 
 Device VPN tunnel, реальные protocol connections, latency through a server, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
-(tag `v1`) опубликован из более раннего CI run `52029355420`; новая сборка с вкладками GitHub,
-маршрутизацией и пользовательским фоном доступна как Actions artifact `genzo-release-apk`.
+(tag `v2`, `versionCode=2`) опубликован из CI run `52034654930`; в нём signed APK с вкладками
+GitHub, маршрутизацией и пользовательским фоном. Предыдущий релиз `v1` сохранён.
 
 ## Состав исходников
 
@@ -62,13 +62,12 @@ artifact is a GitHub Release by itself.
 
 Signing uses `signing/genzo-release.p12` and `signing/genzo-release.properties`. These files are
 intentionally committed at the user's request; the repository is public, so the key and its
-properties must be treated as public. The **Genzo** GitHub Release (tag `v1`) was published from
-CI run `52029355420` with the signed APK attached. The release workflow
-(`.github/workflows/release.yml`) uses these files and does not require GitHub Actions secrets.
-It accepts `v1`, `v2` or `v3` as a separate version label and a positive `versionCode`. CI also
-supports manual `publish_release` dispatch, which publishes the verified signed APK under the
-release title **Genzo**. The currently published `v1` asset predates the latest GitHub/routing/background
-UI changes; the latest build is available as an Actions artifact and has not been released.
-The v1/v2/v3 APK signature schemes are all enabled independently of
-that label. A real VPN tunnel, protocol connectivity and on-device behavior must be validated
-before calling the corresponding features complete.
+properties must be treated as public. The **Genzo** GitHub Release (tag `v2`) was published from
+CI run `52034654930` with the signed APK attached; the previous `v1` release remains available.
+The release workflow (`.github/workflows/release.yml`) uses these files and does not require
+GitHub Actions secrets. It accepts `v1`, `v2` or `v3` as a separate version label and a positive
+`versionCode`. CI also supports manual `publish_release` dispatch, which builds the requested
+Android version and publishes the verified signed APK under the release title **Genzo**.
+The v1/v2/v3 APK signature schemes are all enabled independently of that label. A real VPN tunnel,
+protocol connectivity and on-device behavior must be validated before calling the corresponding
+features complete.
