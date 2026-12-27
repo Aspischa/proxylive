@@ -106,6 +106,7 @@ class LatencyChecker(
         }
     }
 
+    @Synchronized
     fun cancel() {
         job?.cancel()
         activeCall?.cancel()

@@ -34,6 +34,7 @@ class GenzoRepository private constructor(context: Context) {
     internal val secureStore: SecureStore = SecureStore(context)
     private val fetcher = HttpSourceFetcher()
     private val sourceUpdateMutex = Mutex()
+    private val settingsMutex = Mutex()
 
     val profiles: Flow<List<ProfileEntity>> get() = database.profileDao().observe()
     val sources: Flow<List<SourceEntity>> get() = database.sourceDao().observe()
@@ -45,7 +46,7 @@ class GenzoRepository private constructor(context: Context) {
     suspend fun settings(): AppSettingsEntity =
         database.settingsDao().get() ?: AppSettingsEntity().also { database.settingsDao().insert(it) }
 
-    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) {
+    suspend fun updateSettings(transform: (AppSettingsEntity) -> AppSettingsEntity) = settingsMutex.withLock {
         val current = settings()
         database.settingsDao().update(transform(current).copy(id = 1))
     }
