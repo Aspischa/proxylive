@@ -26,8 +26,8 @@ data class GithubTarget(
         "https://api.github.com/repos/$owner/$repository/git/trees/HEAD?recursive=1"
 
     fun rawUrl(path: String = this.path.orEmpty(), ref: String = this.ref ?: "HEAD"): String =
-        "https://raw.githubusercontent.com/$owner/$repository/${encodeSegment(ref)}/" +
-            path.split('/').joinToString("/") { encodeSegment(it) }
+        "https://raw.githubusercontent.com/$owner/$repository/${GithubUrl.encodeSegment(ref)}/" +
+            path.split('/').joinToString("/") { GithubUrl.encodeSegment(it) }
 }
 
 object GithubUrl {
@@ -90,6 +90,6 @@ object GithubUrl {
         return value
     }
 
-    private fun encodeSegment(value: String): String =
+    fun encodeSegment(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 }
