@@ -19,7 +19,9 @@ import com.genzo.vpn.sources.HttpSourceFetcher
 import com.genzo.vpn.sources.SourceFetchException
 import com.genzo.vpn.sources.sourceWarning
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.first
 import java.net.URI
 import java.util.UUID
@@ -124,7 +126,9 @@ class GenzoRepository private constructor(context: Context) {
                 text = secureStore.decrypt(source.encryptedText)
                 parsed = ProfileParser.parse(text)
             } else {
-                val documents = fetcher.fetchDocuments(HttpSourceFetcher.SourceDescriptor(source.url))
+                val documents = withContext(Dispatchers.IO) {
+                    fetcher.fetchDocuments(HttpSourceFetcher.SourceDescriptor(source.url))
+                }
                 text = documents.joinToString("\n") { it.text }
                 parsed = parseDocuments(documents)
             }
@@ -273,7 +277,9 @@ class GenzoRepository private constructor(context: Context) {
         val list = database.routingListDao().byId(listId) ?: throw IllegalArgumentException("Список не найден")
         if (list.sourceUrl.isBlank()) throw IllegalArgumentException("У списка не указан URL")
         return try {
-            val text = fetcher.fetch(HttpSourceFetcher.SourceDescriptor(list.sourceUrl)).text
+            val text = withContext(Dispatchers.IO) {
+                fetcher.fetch(HttpSourceFetcher.SourceDescriptor(list.sourceUrl)).text
+            }
             commitRoutingRules(list, text, fromUrl = true)
         } catch (cancellation: CancellationException) {
             throw cancellation
