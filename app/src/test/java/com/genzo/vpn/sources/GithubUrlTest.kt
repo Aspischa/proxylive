@@ -28,6 +28,30 @@ class GithubUrlTest {
         assertEquals("servers.txt", raw.path)
     }
 
+    @Test
+    fun parsesFullyQualifiedRawRefs() {
+        val target = GithubUrl.parse(
+            "https://raw.githubusercontent.com/owner/project/refs/heads/main/configs/servers.txt",
+        )
+        assertEquals("main", target.ref)
+        assertEquals("configs/servers.txt", target.path)
+        assertEquals(
+            "https://raw.githubusercontent.com/owner/project/main/configs/servers.txt",
+            target.rawUrl(),
+        )
+    }
+
+    @Test
+    fun preservesPlusInRawFileNames() {
+        val target = GithubUrl.parse(
+            "https://raw.githubusercontent.com/owner/project/main/BLACK_SS+All_RUS.txt",
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/owner/project/main/BLACK_SS%2BAll_RUS.txt",
+            target.rawUrl(),
+        )
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun rejectsNonGithubHost() {
         GithubUrl.parse("https://example.com/owner/project")

@@ -63,8 +63,8 @@ object GithubUrl {
         require(segments.size >= 5 && segments[2] in setOf("blob", "raw")) {
             "Укажите репозиторий или ссылку на файл GitHub"
         }
-        val ref = validPathPart(segments[3], "ветки")
-        val path = segments.drop(4).joinToString("/") { validPathPart(it, "пути файла") }
+        val (ref, pathParts) = refAndPath(segments, refIndex = 3)
+        val path = pathParts.joinToString("/") { validPathPart(it, "пути файла") }
         return GithubTarget(owner, repository, ref, path)
     }
 
@@ -72,9 +72,18 @@ object GithubUrl {
         require(segments.size >= 4) { "В RAW-ссылке не указан файл" }
         val owner = validName(segments[0], "владельца")
         val repository = validName(segments[1].removeSuffix(".git"), "репозитория")
-        val ref = validPathPart(segments[2], "ветки")
-        val path = segments.drop(3).joinToString("/") { validPathPart(it, "пути файла") }
+        val (ref, pathParts) = refAndPath(segments, refIndex = 2)
+        val path = pathParts.joinToString("/") { validPathPart(it, "пути файла") }
         return GithubTarget(owner, repository, ref, path)
+    }
+
+    private fun refAndPath(segments: List<String>, refIndex: Int): Pair<String, List<String>> {
+        val isFullRef = segments.size > refIndex + 2 &&
+            segments[refIndex] == "refs" && segments[refIndex + 1] in setOf("heads", "tags")
+        val ref = validPathPart(segments[if (isFullRef) refIndex + 2 else refIndex], "ветки")
+        val pathStart = if (isFullRef) refIndex + 3 else refIndex + 1
+        require(pathStart < segments.size) { "В ссылке GitHub не указан файл" }
+        return ref to segments.drop(pathStart)
     }
 
     private fun validName(value: String, label: String): String {

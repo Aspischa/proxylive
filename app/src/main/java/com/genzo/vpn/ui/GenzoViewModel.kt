@@ -252,6 +252,14 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+        launchSourceUpdate {
+            val owengResults = repository.ensureOwengSources()
+            if (owengResults.isNotEmpty()) {
+                val imported = owengResults.sumOf { it.profileCount }
+                val failed = owengResults.count { !it.success }
+                _message.value = "oweng: источники добавлены; профилей: $imported; ошибок источников: $failed"
+            }
+        }
     }
 
     private fun launchSourceUpdate(block: suspend () -> Unit) = launchAction {

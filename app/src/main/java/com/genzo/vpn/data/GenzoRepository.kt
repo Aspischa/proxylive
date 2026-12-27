@@ -153,6 +153,29 @@ class GenzoRepository private constructor(context: Context) {
         return updateSource(sourceId)
     }
 
+    /**
+     * Adds public subscription URLs published by the oweng project once. Raw
+     * URLs avoid repository-wide parsing of non-subscription documents.
+     */
+    suspend fun ensureOwengSources(): List<SourceUpdateResult> = sourceUpdateMutex.withLock {
+        val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        if (preferences.getBoolean(OWENG_SOURCES_ADDED, false)) return@withLock emptyList()
+        val results = OWENG_SUBSCRIPTION_URLS.map { url ->
+            val existing = database.sourceDao().observe().first().firstOrNull {
+                it.url == url
+            }
+            val sourceId = existing?.id ?: addSourceLocked(
+                name = url.substringAfterLast('/').ifBlank { "oweng subscription" },
+                type = SourceTypes.GITHUB_REPO,
+                url = url,
+                scheduleMinutes = 60,
+            )
+            updateSourceLocked(sourceId)
+        }
+        preferences.edit().putBoolean(OWENG_SOURCES_ADDED, true).apply()
+        return results
+    }
+
     suspend fun updateSource(sourceId: String): SourceUpdateResult = withContext(Dispatchers.IO) {
         sourceUpdateMutex.withLock { updateSourceLocked(sourceId) }
     }
@@ -501,6 +524,19 @@ class GenzoRepository private constructor(context: Context) {
         const val EXAMPLE_GITHUB_URL = "https://github.com/igareck/vpn-configs-for-russia"
         private const val PREFERENCES_NAME = "genzo_internal"
         private const val EXAMPLE_SOURCE_ADDED = "example_github_source_added"
+        private const val OWENG_SOURCES_ADDED = "oweng_sources_added"
+        private val OWENG_SUBSCRIPTION_URLS = listOf(
+            // The repository source above already loads the other igareck
+            // subscription files. These two are filtered out by its name-based
+            // repository document selection, so load them explicitly.
+            "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/WHITE-CIDR-RU-all.txt",
+            "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/BLACK_SS+All_RUS.txt",
+            "https://raw.githubusercontent.com/zieng2/wl/main/vless_universal.txt",
+            "https://raw.githubusercontent.com/RKPchannel/RKP_bypass_configs/main/whitelist.txt",
+            "https://raw.githubusercontent.com/RKPchannel/RKP_bypass_configs/main/blacklist.txt",
+        ) + (1..9).map {
+            "https://raw.githubusercontent.com/whoahaow/rjsxrd/refs/heads/main/githubmirror/bypass/bypass-$it.txt"
+        }
 
         @Volatile
         private var instance: GenzoRepository? = null

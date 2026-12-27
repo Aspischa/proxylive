@@ -92,6 +92,15 @@ class ProfileParserTest {
     }
 
     @Test
+    fun skipsTruncatedFinalLineWithoutDiscardingValidProfiles() {
+        val valid = "vless://11111111-1111-1111-1111-111111111111@example.com:443#Valid"
+        val result = ProfileParser.parse("$valid\nvless://22222222-2222-2222-2222-222222222222@")
+        assertEquals(1, result.profiles.size)
+        assertEquals("Valid", result.profiles.single().name)
+        assertTrue(result.errors.single().startsWith("Строка 2:"))
+    }
+
+    @Test
     fun supportsExplicitCustomJsonUri() {
         val json = """{"type":"socks","server":"custom.example.com","server_port":1080}"""
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())
