@@ -6,6 +6,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.net.URI
 
 object SingBoxConfigBuilder {
     private val privateIpv4Excludes = listOf(
@@ -21,6 +22,16 @@ object SingBoxConfigBuilder {
         routingGroups: List<RoutingRuleGroup> = emptyList(),
     ): String {
         require(proxyPort in 1..65535) { "Invalid local proxy port" }
+        val tunAddresses = buildList {
+            add("172.19.0.1/30")
+            if (settings.ipv6Enabled) add("fdfe:dcba:9876::1/126")
+        }
+        val tunExcludes = buildList {
+            if (settings.splitTunnel) {
+                addAll(privateIpv4Excludes)
+                if (settings.ipv6Enabled) addAll(privateIpv6Excludes)
+            }
+        }
         val inbounds = buildJsonArray {
             add(
                 jsonObjectOf(
@@ -35,14 +46,12 @@ object SingBoxConfigBuilder {
                     jsonObjectOf(
                         "type" to "tun",
                         "tag" to "tun-in",
-                        "inet4_address" to "172.19.0.1/30",
-                        "inet6_address" to if (settings.ipv6Enabled) "fdfe:dcba:9876::1/126" else null,
+                        "address" to tunAddresses,
                         "mtu" to 9000,
                         "auto_route" to true,
                         "dns_mode" to "hijack",
                         "stack" to "mixed",
-                        "inet4_route_exclude_address" to if (settings.splitTunnel) privateIpv4Excludes else null,
-                        "inet6_route_exclude_address" to if (settings.splitTunnel && settings.ipv6Enabled) privateIpv6Excludes else null,
+                        "route_exclude_address" to tunExcludes.takeIf { it.isNotEmpty() },
                         "include_package" to if (settings.appFilterMode == "WHITE") settings.includePackages else null,
                         "exclude_package" to if (settings.appFilterMode == "BLACK") settings.excludePackages else null,
                     ),
@@ -61,12 +70,13 @@ object SingBoxConfigBuilder {
         }
         val outbounds = buildJsonArray {
             add(jsonObjectOf("type" to "direct", "tag" to "direct"))
-            add(jsonObjectOf("type" to "block", "tag" to "block"))
-            add(jsonObjectOf("type" to "dns", "tag" to "dns"))
+            // DNS and block are rule actions on sing-box 1.14; legacy special
+            // outbounds make the native configuration check fail.
             add(outbound)
         }
 
         val customDns = settings.dnsMode == "CUSTOM" && settings.customDnsUrl.startsWith("https://")
+        val customDnsUri = if (customDns) URI(settings.customDnsUrl) else null
         val dnsFinal = if (customDns) "remote" else "local"
         val dnsServers = buildJsonArray {
             add(
@@ -76,12 +86,19 @@ object SingBoxConfigBuilder {
                     "detour" to "direct",
                 ),
             )
-            if (customDns) {
+            if (customDnsUri != null) {
+                val host = customDnsUri.host?.removePrefix("[")?.removeSuffix("]")
+                val path = (customDnsUri.rawPath?.ifBlank { "/dns-query" } ?: "/dns-query") +
+                    customDnsUri.rawQuery?.takeIf { it.isNotBlank() }?.let { "?$it" }.orEmpty()
                 add(
                     jsonObjectOf(
                         "type" to "https",
                         "tag" to "remote",
-                        "address" to settings.customDnsUrl,
+                        "server" to host,
+                        "server_port" to if (customDnsUri.port > 0) customDnsUri.port else 443,
+                        "path" to path,
+                        "tls" to jsonObjectOf("enabled" to true, "server_name" to host),
+                        "domain_resolver" to "local",
                         "detour" to if (settings.dnsThroughProxy) "proxy" else "direct",
                     ),
                 )
@@ -103,12 +120,19 @@ object SingBoxConfigBuilder {
                         "IP", "CIDR" -> "ip_cidr"
                         else -> return@groups
                     }
-                    val outboundTag = when (group.action.uppercase()) {
-                        "DIRECT" -> "direct"
-                        "BLOCK" -> "block"
-                        else -> "proxy"
+                    val action = group.action.uppercase()
+                    if (action == "BLOCK") {
+                        add(jsonObjectOf(key to group.values.distinct(), "action" to "reject"))
+                    } else {
+                        val outboundTag = if (action == "DIRECT") "direct" else "proxy"
+                        add(
+                            jsonObjectOf(
+                                key to group.values.distinct(),
+                                "action" to "route",
+                                "outbound" to outboundTag,
+                            ),
+                        )
                     }
-                    add(jsonObjectOf(key to group.values.distinct(), "outbound" to outboundTag))
                 }
         }
 
@@ -133,9 +157,17 @@ object SingBoxConfigBuilder {
         val isIp = selected.host.contains(':') || selected.host.matches(Regex("^[0-9.]+$"))
         return if (isIp) {
             val suffix = if (selected.host.contains(':')) "/128" else "/32"
-            jsonObjectOf("ip_cidr" to listOf(selected.host + suffix), "outbound" to "direct")
+            jsonObjectOf(
+                "ip_cidr" to listOf(selected.host + suffix),
+                "action" to "route",
+                "outbound" to "direct",
+            )
         } else {
-            jsonObjectOf("domain" to listOf(selected.host), "outbound" to "direct")
+            jsonObjectOf(
+                "domain" to listOf(selected.host),
+                "action" to "route",
+                "outbound" to "direct",
+            )
         }
     }
 }

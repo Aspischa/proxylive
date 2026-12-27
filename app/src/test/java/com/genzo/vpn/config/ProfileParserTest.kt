@@ -75,6 +75,23 @@ class ProfileParserTest {
     }
 
     @Test
+    fun mapsGrpcServiceName() {
+        val profile = ProfileParser.parseRequired(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&type=grpc&serviceName=GunService#Grpc",
+        ).single()
+        assertTrue(profile.outbound.toString().contains("\"service_name\":\"GunService\""))
+    }
+
+    @Test
+    fun rejectsXhttpInsteadOfSilentlyUsingTcp() {
+        val result = ProfileParser.parse(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443?security=tls&type=xhttp#Xhttp",
+        )
+        assertTrue(result.profiles.isEmpty())
+        assertTrue(result.errors.single().contains("xhttp"))
+    }
+
+    @Test
     fun supportsExplicitCustomJsonUri() {
         val json = """{"type":"socks","server":"custom.example.com","server_port":1080}"""
         val encoded = Base64.getUrlEncoder().withoutPadding().encodeToString(json.toByteArray())

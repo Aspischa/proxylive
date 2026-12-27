@@ -164,6 +164,7 @@ object ProfileParser {
                 network = network,
                 host = obj.string("host"),
                 path = obj.string("path"),
+                serviceName = obj.string("serviceName") ?: obj.string("service_name"),
             ),
         )
         return ParsedProfile(
@@ -456,19 +457,32 @@ object ProfileParser {
 
     private fun transportFromParams(params: Map<String, String>): JsonObject? {
         val network = params["type"] ?: params["net"] ?: return null
-        return transportFromV2Ray(network, params["host"], params["path"])
+        return transportFromV2Ray(
+            network = network,
+            host = params["host"],
+            path = params["path"],
+            serviceName = params["serviceName"] ?: params["service_name"],
+        )
     }
 
-    private fun transportFromV2Ray(network: String, host: String?, path: String?): JsonObject? = when (network.lowercase()) {
+    private fun transportFromV2Ray(
+        network: String,
+        host: String?,
+        path: String?,
+        serviceName: String? = null,
+    ): JsonObject? = when (network.lowercase()) {
+        "tcp" -> null
         "ws", "websocket" -> jsonObjectOf(
             "type" to "ws",
             "path" to (path ?: "/"),
             "headers" to if (!host.isNullOrBlank()) mapOf("Host" to host) else null,
         )
-        "grpc" -> jsonObjectOf(
-            "type" to "grpc",
-            "service_name" to (path ?: "").removePrefix("/"),
-        )
+        "grpc" -> {
+            val service = serviceName?.takeIf { it.isNotBlank() }
+                ?: path?.removePrefix("/")?.takeIf { it.isNotBlank() }
+                ?: throw ProfileFormatException("В gRPC не указан serviceName")
+            jsonObjectOf("type" to "grpc", "service_name" to service)
+        }
         "http", "h2" -> jsonObjectOf(
             "type" to "http",
             "host" to if (!host.isNullOrBlank()) listOf(host) else null,
@@ -480,7 +494,8 @@ object ProfileParser {
             "path" to path,
         )
         "quic" -> jsonObjectOf("type" to "quic")
-        else -> null
+        "xhttp" -> throw ProfileFormatException("Транспорт xhttp не поддерживается pinned sing-box")
+        else -> throw ProfileFormatException("Транспорт '$network' не поддерживается pinned sing-box")
     }
 
     private fun normalizeShadowsocksLegacy(input: String): String {
