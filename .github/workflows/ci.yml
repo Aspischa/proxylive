@@ -4,6 +4,18 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publish the verified signed APK as the Genzo GitHub Release
+        required: true
+        type: boolean
+        default: false
+      version_label:
+        description: Git tag and Android version label for the release
+        required: true
+        type: choice
+        options: [v1, v2, v3]
+        default: v1
 
 jobs:
   build:
@@ -78,3 +90,37 @@ jobs:
           name: genzo-release-apk
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+  publish-release:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download verified signed APK
+        uses: actions/download-artifact@v4
+        with:
+          name: genzo-release-apk
+          path: release-apk
+      - name: Publish Genzo GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_LABEL: ${{ inputs.version_label }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find release-apk -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          test -s "$APK"
+          NOTES="Genzo Android VPN client. Signed APK with APK Signature Schemes v1, v2 and v3. Version label: ${VERSION_LABEL}. Device VPN and protocol validation are still required."
+          if gh release view "$VERSION_LABEL" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release edit "$VERSION_LABEL" --repo "${{ github.repository }}" --title "Genzo" --notes "$NOTES"
+            gh release upload "$VERSION_LABEL" "$APK" --repo "${{ github.repository }}" --clobber
+          else
+            gh release create "$VERSION_LABEL" "$APK" \
+              --repo "${{ github.repository }}" \
+              --target "$GITHUB_SHA" \
+              --title "Genzo" \
+              --notes "$NOTES"
+          fi
