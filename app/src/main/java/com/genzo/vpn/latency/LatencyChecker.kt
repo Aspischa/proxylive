@@ -115,7 +115,9 @@ class LatencyChecker(
                 if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
             } catch (error: Throwable) {
                 val message = sanitizeCoreError(error)
-                currentProfileId?.let { repository.saveLatencyResult(it, null, "FAILED", message) }
+                currentProfileId?.let { id ->
+                    runCatching { repository.saveLatencyResult(id, null, "FAILED", message) }
+                }
                 _progress.value = _progress.value.copy(running = false, message = message)
                 if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
             } finally {

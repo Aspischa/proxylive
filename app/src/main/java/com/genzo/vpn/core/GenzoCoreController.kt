@@ -62,8 +62,22 @@ class GenzoCoreController(
     }
 
     suspend fun start(entity: ProfileEntity, profile: ParsedProfile, tun: Boolean) = mutex.withLock {
-        val settings = repository.coreSettings()
-        CoreConfigValidator.validate(settings)
+        val settings = try {
+            repository.coreSettings().also { CoreConfigValidator.validate(it) }
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            publish(
+                CoreState(
+                    status = CoreStatus.ERROR,
+                    mode = if (tun) CoreMode.VPN else CoreMode.PROXY,
+                    profileId = entity.id,
+                    profileName = entity.name,
+                    error = sanitizeCoreError(error),
+                ),
+            )
+            return@withLock
+        }
         platform.vpnService?.killSwitchEnabled = settings.killSwitch
         if (currentTun != tun) closeCore()
         stopping = false

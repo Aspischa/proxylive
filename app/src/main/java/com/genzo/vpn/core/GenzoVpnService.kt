@@ -94,12 +94,25 @@ class GenzoVpnService : VpnService() {
             showNotification("Genzo", "Выберите профиль")
             return
         }
-        val entity = repository.profileById(profileId) ?: run {
-            showNotification("Genzo", "Профиль не найден")
-            return
+        try {
+            val entity = repository.profileById(profileId) ?: run {
+                showNotification("Genzo", "Профиль не найден")
+                return
+            }
+            val profile = repository.parsedProfile(entity)
+            controller.start(entity, profile, tun)
+        } catch (cancellation: kotlinx.coroutines.CancellationException) {
+            throw cancellation
+        } catch (error: Throwable) {
+            // Any failure here must become an ERROR state for the UI, never an uncaught
+            // exception in the service scope (which would terminate the whole process).
+            CoreStateHolder.state.value = CoreState(
+                status = CoreStatus.ERROR,
+                mode = if (tun) CoreMode.VPN else CoreMode.PROXY,
+                profileId = profileId,
+                error = sanitizeCoreError(error),
+            )
         }
-        val profile = repository.parsedProfile(entity)
-        controller.start(entity, profile, tun)
         val state = CoreStateHolder.state.value
         if (state.status == CoreStatus.ERROR) {
             showNotification("Genzo: ошибка", state.error ?: "Не удалось запустить ядро")

@@ -242,6 +242,12 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
+        // Show the last uncaught crash recorded by GenzoApplication, then clear it.
+        val crashFile = java.io.File(application.filesDir, com.genzo.vpn.GenzoApplication.CRASH_FILE)
+        if (crashFile.isFile) {
+            _message.value = "Прошлый сбой приложения: " + runCatching { crashFile.readText() }.getOrDefault("")
+            runCatching { crashFile.delete() }
+        }
         launchSourceUpdate {
             val result = repository.ensureExampleGithubSource()
             if (result != null) {
