@@ -65,17 +65,8 @@ jobs:
             -PversionLabel="${{ inputs.version_label }}" \
             -PversionCode="${{ inputs.version_code }}" \
             --stacktrace
-      - name: Verify signed APK
-        shell: bash
-        run: |
-          set -o pipefail
-          APK="app/build/outputs/apk/release/app-release.apk"
-          test -s "$APK"
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER="$(find "$SDK_ROOT/build-tools" -name apksigner -type f | sort -V | tail -n 1)"
-          test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK" 2>&1 | tee /tmp/genzo-apk-signature.txt
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/genzo-apk-signature.txt
+      - name: Verify signed APK with v1, v2 and v3
+        run: bash scripts/verify-apk-signatures.sh app/build/outputs/apk/release/app-release.apk
       - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
