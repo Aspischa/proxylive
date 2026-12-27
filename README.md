@@ -6,25 +6,27 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52024035503` успешно выполнил:
+CI run `52032365884` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
-- unit tests;
-- `assembleDebug` и upload `genzo-debug-apk` как GitHub Actions artifact;
-- `assembleRelease` как unsigned validation build (в том run release APK не публиковался).
-
-Текущая configuration additionally uses the repository signing file, enables APK Signature Schemes
-v1, v2 and v3, verifies all three and uploads `genzo-release-apk`; its result is tracked by the latest CI run.
+- unit tests, включая разбор GitHub-ссылок;
+- `assembleDebug` и `assembleRelease`;
+- проверку APK Signature Schemes v1, v2 и v3 и upload signed/debug artifacts.
 
 Device VPN tunnel, реальные protocol connections, latency through a server, per-app routing и
 установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
-(tag `v1`) опубликован из CI run `52029355420`; signed APK прикреплён к релизу и также доступен
-как Actions artifact `genzo-release-apk`.
+(tag `v1`) опубликован из более раннего CI run `52029355420`; новая сборка с вкладками GitHub,
+маршрутизацией и пользовательским фоном доступна как Actions artifact `genzo-release-apk`.
 
 ## Состав исходников
 
-- Russian dark Material 3 UI с нижней навигацией: Главная, Серверы, Источники, Приложения, Настройки.
+- Russian dark Material 3 UI с прокручиваемой нижней навигацией: исходные пять вкладок плюс
+  «Скачать из GitHub» и «Маршрутизация».
+- GitHub downloader accepts public repository, blob and RAW URLs, downloads independent text
+  documents and imports supported profiles without executing repository code.
 - Room для profiles, source snapshots, routing lists/rules, app permissions, settings и latency results.
+- Пользовательский фон выбирается из галереи, сохраняется в Room (миграция 1 → 2) и не отправляется
+  на сервер; изображение декодируется с уменьшением размера.
 - WorkManager для scheduled/startup source updates; manual updates и сохранение последнего рабочего snapshot.
 - URI/JSON import для VLESS, VMess, Shadowsocks, Trojan, Hysteria 2, TUIC, SOCKS и HTTP.
   MRTT/CQST не подменяются другими протоколами и требуют фактической спецификации.
@@ -65,6 +67,8 @@ CI run `52029355420` with the signed APK attached. The release workflow
 (`.github/workflows/release.yml`) uses these files and does not require GitHub Actions secrets.
 It accepts `v1`, `v2` or `v3` as a separate version label and a positive `versionCode`. CI also
 supports manual `publish_release` dispatch, which publishes the verified signed APK under the
-release title **Genzo**. The v1/v2/v3 APK signature schemes are all enabled independently of
+release title **Genzo**. The currently published `v1` asset predates the latest GitHub/routing/background
+UI changes; the latest build is available as an Actions artifact and has not been released.
+The v1/v2/v3 APK signature schemes are all enabled independently of
 that label. A real VPN tunnel, protocol connectivity and on-device behavior must be validated
 before calling the corresponding features complete.
