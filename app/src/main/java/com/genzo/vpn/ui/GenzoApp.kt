@@ -3,7 +3,16 @@ package com.genzo.vpn.ui
 import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -48,6 +57,7 @@ fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
         val snackbar = remember { SnackbarHostState() }
         val message by viewModel.message.collectAsState()
         val permissionIntent by viewModel.vpnPermissionIntent.collectAsState()
+        val diagnostic by viewModel.diagnostic.collectAsState()
         val vpnLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             viewModel.onVpnPermissionResult(result.resultCode == Activity.RESULT_OK)
         }
@@ -62,6 +72,27 @@ fun GenzoApp(viewModel: GenzoViewModel = viewModel()) {
                 snackbar.showSnackbar(it)
                 viewModel.clearMessage()
             }
+        }
+        diagnostic?.let { report ->
+            val context = LocalContext.current
+            AlertDialog(
+                onDismissRequest = { viewModel.dismissDiagnostic() },
+                title = { Text("Сбой приложения") },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        Text(report.text, style = MaterialTheme.typography.bodySmall)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        context.getSystemService(ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("Genzo", report.text))
+                    }) { Text("Копировать") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { viewModel.dismissDiagnostic() }) { Text("Закрыть") }
+                },
+            )
         }
         Scaffold(
             containerColor = Color.Transparent,

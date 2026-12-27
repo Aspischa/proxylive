@@ -13,6 +13,8 @@ import com.genzo.vpn.data.GenzoRepository
 import com.genzo.vpn.data.RoutingListEntity
 import com.genzo.vpn.data.SourceTypes
 import com.genzo.vpn.data.exportBackup
+import com.genzo.vpn.diagnostics.ExitDiagnostics
+import com.genzo.vpn.diagnostics.ExitReport
 import com.genzo.vpn.data.importBackup
 import com.genzo.vpn.latency.LatencyChecker
 import kotlinx.coroutines.CancellationException
@@ -43,6 +45,9 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _message = MutableStateFlow<String?>(null)
     val message = _message.asStateFlow()
+    private val _diagnostic = MutableStateFlow<ExitReport?>(null)
+    /** Report about the last abnormal exit (crash, native crash, ANR), shown once until dismissed. */
+    val diagnostic = _diagnostic.asStateFlow()
     private val activeSourceUpdates = AtomicInteger(0)
     private val _sourceUpdateRunning = MutableStateFlow(false)
     val sourceUpdateRunning = _sourceUpdateRunning.asStateFlow()
@@ -51,6 +56,24 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     private var selectedProfileId: String? = null
 
     fun clearMessage() { _message.value = null }
+
+    fun dismissDiagnostic() {
+        val report = _diagnostic.value ?: return
+        _diagnostic.value = null
+        val timestamp = report.timestamp
+        if (timestamp != null) {
+            ExitDiagnostics.markSeen(getApplication<Application>(), timestamp)
+        } else {
+            runCatching { java.io.File(getApplication<Application>().filesDir, com.genzo.vpn.GenzoApplication.CRASH_FILE).delete() }
+        }
+    }
+
+    private fun lastJvmCrashReport(): ExitReport? {
+        val file = java.io.File(getApplication<Application>().filesDir, com.genzo.vpn.GenzoApplication.CRASH_FILE)
+        if (!file.isFile) return null
+        val text = runCatching { file.readText() }.getOrDefault("")
+        return ExitReport(timestamp = null, text = "Необработанное исключение Java:\n$text")
+    }
     fun consumeVpnPermissionIntent() { _vpnPermissionIntent.value = null }
 
     fun addManual(text: String) = launchAction {
@@ -242,11 +265,8 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     init {
-        // Show the last uncaught crash recorded by GenzoApplication, then clear it.
-        val crashFile = java.io.File(application.filesDir, com.genzo.vpn.GenzoApplication.CRASH_FILE)
-        if (crashFile.isFile) {
-            _message.value = "Прошлый сбой приложения: " + runCatching { crashFile.readText() }.getOrDefault("")
-            runCatching { crashFile.delete() }
+        launchAction {
+            _diagnostic.value = ExitDiagnostics.newestUnseenAbnormalExit(application) ?: lastJvmCrashReport()
         }
         launchSourceUpdate {
             val result = repository.ensureExampleGithubSource()
