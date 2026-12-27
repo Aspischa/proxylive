@@ -7,25 +7,25 @@ import com.genzo.vpn.core.CoreStatus
 import com.genzo.vpn.core.sanitizeCoreError
 import com.genzo.vpn.data.GenzoRepository
 import com.genzo.vpn.data.ProfileEntity
+import com.genzo.vpn.diagnostics.Breadcrumbs
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import java.io.IOException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
-import java.net.Proxy
-import java.net.URI
-import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
+import java.net.Socket
 
 data class LatencyProgress(
     val running: Boolean = false,
@@ -42,6 +42,11 @@ data class LatencyMeasure(
     val error: String? = null,
 )
 
+/**
+ * Measures server reachability as the TCP connect time to the server address.
+ * No sing-box core is started, so checking thousands of profiles never restarts the native core.
+ * This is a TCP latency, not a full proxy-protocol round trip.
+ */
 class LatencyChecker(
     context: Context,
     private val repository: GenzoRepository,
@@ -52,8 +57,7 @@ class LatencyChecker(
     private val _progress = MutableStateFlow(LatencyProgress())
     val progress = _progress.asStateFlow()
     private var job: Job? = null
-    @Volatile private var activeCall: Call? = null
-    private var currentProfileId: String? = null
+    private val progressLock = Mutex()
 
     @Synchronized
     fun start(profiles: List<ProfileEntity>) {
@@ -70,69 +74,57 @@ class LatencyChecker(
             var completed = 0
             var failed = 0
             try {
-                val settings = repository.settings()
-                validateLatencyUrl(settings.latencyUrl)
-                _progress.value = LatencyProgress(running = true, total = profiles.size, message = "Подготовка прокси…")
-                com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: start count=${profiles.size}")
-                profiles.forEachIndexed { index, entity ->
-                    currentProfileId = entity.id
-                    _progress.value = _progress.value.copy(
-                        running = true,
-                        currentIndex = index,
-                        currentProfileId = entity.id,
-                        completed = completed,
-                        message = "Тестирование ${entity.name}",
-                    )
-                    try {
-                        repository.saveLatencyResult(entity.id, null, "TESTING")
-                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} startProxy")
-                        core.startProxy(entity.id)
-                        val port = core.awaitReady(entity.id)
-                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} ready")
-                        val result = measure(settings.latencyUrl, settings.latencyTimeoutMs, port)
-                        repository.saveLatencyResult(entity.id, result.latencyMs, result.status, result.error)
-                        if (result.status != "SUCCESS") failed++
-                        // Fully stop the native core before the next profile: restarting a core that is
-                        // still shutting down is the suspected cause of the native abort during ping.
-                        core.disconnect()
-                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} waiting for stop")
-                        val stopped = core.awaitServiceStopped()
-                        com.genzo.vpn.diagnostics.Breadcrumbs.log("ping: profile ${index + 1} stopped=$stopped")
-                        if (!stopped) error("Ядро не остановилось за отведённое время")
-                    } catch (cancellation: CancellationException) {
-                        throw cancellation
-                    } catch (error: Throwable) {
-                        failed++
-                        val message = sanitizeCoreError(error)
-                        runCatching { repository.saveLatencyResult(entity.id, null, "FAILED", message) }
-                    } finally {
-                        activeCall = null
+                val timeoutMs = repository.settings().latencyTimeoutMs.coerceIn(500, 30_000)
+                Breadcrumbs.log("ping: tcp start count=${profiles.size}")
+                _progress.value = LatencyProgress(running = true, total = profiles.size, message = "Проверка серверов…")
+                val gate = Semaphore(MAX_PARALLEL)
+                coroutineScope {
+                    profiles.forEachIndexed { index, entity ->
+                        launch {
+                            gate.withPermit {
+                                currentCoroutineContext().ensureActive()
+                                try {
+                                    repository.saveLatencyResult(entity.id, null, "TESTING")
+                                    val result = tcpMeasure(entity.host, entity.port, timeoutMs)
+                                    repository.saveLatencyResult(entity.id, result.latencyMs, result.status, result.error)
+                                    progressLock.withLock {
+                                        if (result.status != "SUCCESS") failed++
+                                        completed++
+                                        _progress.value = _progress.value.copy(
+                                            running = true,
+                                            currentIndex = index,
+                                            currentProfileId = entity.id,
+                                            completed = completed,
+                                            message = "Завершено: $completed из ${profiles.size}",
+                                        )
+                                    }
+                                } catch (cancellation: CancellationException) {
+                                    withContext(NonCancellable) {
+                                        runCatching { repository.saveLatencyResult(entity.id, null, "CANCELLED") }
+                                    }
+                                    throw cancellation
+                                } catch (error: Throwable) {
+                                    val message = sanitizeCoreError(error)
+                                    runCatching { repository.saveLatencyResult(entity.id, null, "FAILED", message) }
+                                    progressLock.withLock {
+                                        failed++
+                                        completed++
+                                    }
+                                }
+                            }
+                        }
                     }
-                    completed++
-                    _progress.value = _progress.value.copy(
-                        completed = completed,
-                        message = "Завершено: ${entity.name}",
-                    )
                 }
                 _progress.value = _progress.value.copy(
                     running = false,
                     message = "Проверка завершена: $completed из ${profiles.size}; ошибок: $failed",
                 )
-                if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
+                Breadcrumbs.log("ping: tcp done")
             } catch (cancellation: CancellationException) {
-                currentProfileId?.let { repository.saveLatencyResult(it, null, "CANCELLED") }
                 _progress.value = _progress.value.copy(running = false, message = "Проверка отменена")
-                if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
+                throw cancellation
             } catch (error: Throwable) {
-                val message = sanitizeCoreError(error)
-                currentProfileId?.let { id ->
-                    runCatching { repository.saveLatencyResult(id, null, "FAILED", message) }
-                }
-                _progress.value = _progress.value.copy(running = false, message = message)
-                if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
-            } finally {
-                activeCall = null
-                currentProfileId = null
+                _progress.value = _progress.value.copy(running = false, message = sanitizeCoreError(error))
             }
         }
     }
@@ -140,62 +132,26 @@ class LatencyChecker(
     @Synchronized
     fun cancel() {
         job?.cancel()
-        activeCall?.cancel()
-        if (core.state.value.mode == CoreMode.PROXY) core.disconnect()
     }
 
-    private suspend fun measure(url: String, timeoutMs: Int, port: Int): LatencyMeasure {
-        val client = OkHttpClient.Builder()
-            .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress("127.0.0.1", port)))
-            .socketFactory(ProtectedSocketFactory())
-            .connectTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .writeTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS)
-            .callTimeout((timeoutMs * 2).toLong(), TimeUnit.MILLISECONDS)
-            .build()
-        val request = Request.Builder()
-            .url(url)
-            .header("Cache-Control", "no-cache")
-            .get()
-            .build()
-        val call = client.newCall(request)
-        activeCall = call
-        val started = System.nanoTime()
-        return suspendCancellableCoroutine { continuation ->
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, error: IOException) {
-                    activeCall = null
-                    if (continuation.isActive) {
-                        continuation.resume(LatencyMeasure(null, "FAILED", sanitizeCoreError(error)))
-                    }
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    activeCall = null
-                    val elapsed = ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(1).toInt()
-                    val success = response.code in 200..399
-                    response.close()
-                    if (continuation.isActive) {
-                        continuation.resume(
-                            LatencyMeasure(
-                                latencyMs = if (success) elapsed else null,
-                                status = if (success) "SUCCESS" else "FAILED",
-                                error = if (success) null else "HTTP ${response.code}",
-                            ),
-                        )
-                    }
-                }
-            })
-            continuation.invokeOnCancellation { call.cancel() }
+    /** Connects to host:port and returns the connect time. Bounded by [timeoutMs] for the connect itself. */
+    private fun tcpMeasure(host: String, port: Int, timeoutMs: Int): LatencyMeasure {
+        if (host.isBlank() || port !in 1..65535) {
+            return LatencyMeasure(null, "FAILED", "Некорректный адрес сервера")
+        }
+        return try {
+            Socket().use { socket ->
+                val started = System.nanoTime()
+                socket.connect(InetSocketAddress(host, port), timeoutMs)
+                val elapsed = ((System.nanoTime() - started) / 1_000_000).coerceAtLeast(1).toInt()
+                LatencyMeasure(latencyMs = elapsed, status = "SUCCESS")
+            }
+        } catch (error: Exception) {
+            LatencyMeasure(latencyMs = null, status = "FAILED", error = sanitizeCoreError(error))
         }
     }
 
-    private fun validateLatencyUrl(value: String) {
-        val uri = runCatching { URI(value) }.getOrNull()
-            ?: throw IllegalArgumentException("Укажите корректный HTTP(S) URL для проверки")
-        require(uri.scheme in setOf("http", "https") && !uri.host.isNullOrBlank()) {
-            "Укажите корректный HTTP(S) URL для проверки"
-        }
-        require(uri.userInfo == null) { "URL проверки не должен содержать учётные данные" }
+    private companion object {
+        const val MAX_PARALLEL = 16
     }
 }
