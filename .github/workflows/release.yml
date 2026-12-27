@@ -78,6 +78,6 @@ jobs:
           else
             gh release create "${{ inputs.version_label }}" "$APK" \
               --repo "${{ github.repository }}" \
-              --title "Genzo ${{ inputs.version_label }}" \
+              --title "Genzo" \
               --notes "Genzo Android VPN client. Core: sing-box/libbox 1.14.11. Version label: ${{ inputs.version_label }}. Signed APK; device VPN and protocol validation are still required."
           fi

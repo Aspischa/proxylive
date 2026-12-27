@@ -17,8 +17,9 @@ CI run `52024035503` успешно выполнил:
 v1, v2 and v3, verifies all three and uploads `genzo-release-apk`; its result is tracked by the latest CI run.
 
 Device VPN tunnel, реальные protocol connections, latency through a server, per-app routing и
-установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release пока не
-опубликован; signed APK доступен как Actions artifact `genzo-release-apk`.
+установка signed APK ещё не проверены на Android hardware/emulator. GitHub Release **Genzo**
+(tag `v1`) опубликован из CI run `52029355420`; signed APK прикреплён к релизу и также доступен
+как Actions artifact `genzo-release-apk`.
 
 ## Состав исходников
 
@@ -59,9 +60,11 @@ artifact is a GitHub Release by itself.
 
 Signing uses `signing/genzo-release.p12` and `signing/genzo-release.properties`. These files are
 intentionally committed at the user's request; the repository is public, so the key and its
-properties must be treated as public. No GitHub Release has been published by this change.
-The release workflow (`.github/workflows/release.yml`) uses these files and does not require
-GitHub Actions secrets. It accepts `v1`, `v2` or `v3` as a separate version label and a positive
-`versionCode`. The v1/v2/v3 APK signature schemes are all enabled independently of that label.
-A real VPN tunnel, protocol connectivity and on-device behavior must be validated before calling
-the corresponding features complete.
+properties must be treated as public. The **Genzo** GitHub Release (tag `v1`) was published from
+CI run `52029355420` with the signed APK attached. The release workflow
+(`.github/workflows/release.yml`) uses these files and does not require GitHub Actions secrets.
+It accepts `v1`, `v2` or `v3` as a separate version label and a positive `versionCode`. CI also
+supports manual `publish_release` dispatch, which publishes the verified signed APK under the
+release title **Genzo**. The v1/v2/v3 APK signature schemes are all enabled independently of
+that label. A real VPN tunnel, protocol connectivity and on-device behavior must be validated
+before calling the corresponding features complete.
