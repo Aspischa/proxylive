@@ -6,7 +6,7 @@ Genzo — собственный Android VPN-клиент на Kotlin, Compose M
 
 ## Проверенный статус
 
-CI run `52032365884` успешно выполнил:
+CI run `52033082506` успешно выполнил:
 
 - загрузку official `libbox 1.14.11` AAR/sources и проверку SHA-256;
 - unit tests, включая разбор GitHub-ссылок;
