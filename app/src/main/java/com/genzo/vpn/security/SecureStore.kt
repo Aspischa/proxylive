@@ -14,6 +14,9 @@ import kotlin.io.encoding.ExperimentalEncodingApi
 class SecureStore(context: Context) {
     private val appContext = context.applicationContext
 
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     @OptIn(ExperimentalEncodingApi::class)
     fun encrypt(plainText: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -34,6 +37,16 @@ class SecureStore(context: Context) {
     }
 
     private fun key(): SecretKey {
+        cachedKey?.let { return it }
+        // Avoid reopening Android Keystore for every profile during a bulk
+        // import. The key remains backed by Android Keystore; this is only an
+        // in-memory reference for the lifetime of this repository.
+        return synchronized(this) {
+            cachedKey ?: loadOrCreateKey().also { cachedKey = it }
+        }
+    }
+
+    private fun loadOrCreateKey(): SecretKey {
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = keyStore.getKey(ALIAS, null) as? SecretKey
         if (existing != null) return existing
