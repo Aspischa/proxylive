@@ -56,7 +56,7 @@ fun GenzoTheme(
         colorScheme = if (darkMode) GenzoDark else GenzoLight,
         typography = Typography(),
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             if (backgroundImage != null) {
                 Image(
                     bitmap = backgroundImage,

@@ -85,7 +85,7 @@ class GenzoViewModel(application: Application) : AndroidViewModel(application) {
         _message.value = if (result.success) {
             "GitHub: импортировано профилей: ${result.profileCount}"
         } else {
-            "GitHub: ${result.error ?: "обновление не выполнено"}; рабочий snapshot сохранён"
+            "GitHub: ${result.error ?: "обновление не выполнено"}; предыдущие конфигурации не удалены"
         }
     }
 

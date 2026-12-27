@@ -74,9 +74,9 @@ fun SettingsScreen(viewModel: GenzoViewModel) {
         GenzoCard("Фон") {
             Text(
                 if (settings.backgroundImageUri.isBlank()) {
-                    "Стандартный фон. Маршрутизация доступна во вкладке «Маршрутизация»."
+                    "Стандартный фон"
                 } else {
-                    "Пользовательское изображение сохранено. Маршрутизация доступна во вкладке «Маршрутизация»."
+                    "Пользовательское изображение сохранено"
                 },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -94,6 +94,10 @@ fun SettingsScreen(viewModel: GenzoViewModel) {
             }
             Text("Изображение выбрано на устройстве; данные не загружаются на сервер.")
         }
+        Text(
+            "Маршрутизация: откройте вкладку «Маршрутизация» внизу экрана.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         GenzoCard("DNS") {
             Row {
                 listOf("SYSTEM" to "Системный", "CUSTOM" to "Пользовательский").forEach { (id, label) ->
