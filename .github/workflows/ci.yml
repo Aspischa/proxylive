@@ -16,6 +16,11 @@ on:
         type: choice
         options: [v1, v2, v3]
         default: v1
+      version_code:
+        description: Android versionCode for the published release
+        required: true
+        type: string
+        default: '1'
 
 jobs:
   build:
@@ -34,14 +39,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/fetch-libbox.sh
+      - name: Validate release version
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        env:
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          if [[ ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo "versionCode must be a positive integer" >&2
+            exit 1
+          fi
       - name: Unit tests and APK builds
         shell: bash
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          VERSION_LABEL: ${{ inputs.version_label }}
+          VERSION_CODE: ${{ inputs.version_code }}
         run: |
-          set -o pipefail
-          ./gradlew testDebugUnitTest assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee genzo-build.log
+          set -euo pipefail
+          GRADLE_PROPERTIES=()
+          if [[ "$PUBLISH_RELEASE" == "true" ]]; then
+            GRADLE_PROPERTIES=("-PversionLabel=$VERSION_LABEL" "-PversionCode=$VERSION_CODE")
+          fi
+          ./gradlew "${GRADLE_PROPERTIES[@]}" testDebugUnitTest assembleDebug assembleRelease --stacktrace --console=plain 2>&1 | tee genzo-build.log
       - name: Verify signed release APK with v1, v2 and v3
         if: success()
         run: bash scripts/verify-apk-signatures.sh app/build/outputs/apk/release/app-release.apk
+      - name: Verify release version metadata
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release == true
+        env:
+          VERSION_LABEL: ${{ inputs.version_label }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          AAPT2="$(find "$SDK_ROOT/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
+          test -n "$AAPT2"
+          BADGING="$("$AAPT2" dump badging app/build/outputs/apk/release/app-release.apk)"
+          grep -F "versionCode='$VERSION_CODE'" <<<"$BADGING"
+          grep -F "versionName='$VERSION_LABEL'" <<<"$BADGING"
       - name: Show Gradle diagnostics
         if: failure()
         run: |
